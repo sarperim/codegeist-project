@@ -174,6 +174,22 @@ export default function HubView() {
     const promptText = (customPrompt || rovoPrompt || chatInput || '').trim();
     if (!promptText) return;
 
+    // On Rovo-enabled sites (like one-atlas-hrav / judges' sites), open real Atlassian Rovo directly!
+    if (rovoAvailable && !chatOpen) {
+      setRovoPrompt('');
+      try {
+        await rovo.open({
+          type: 'forge',
+          agentKey: 'decision-guard-agent',
+          agentName: 'DecisionGuard Architect',
+          prompt: promptText
+        });
+        return;
+      } catch (err) {
+        // Fall through to built-in Architect Chat Drawer if Rovo open fails
+      }
+    }
+
     setChatOpen(true);
     setRovoPrompt('');
     setChatInput('');
