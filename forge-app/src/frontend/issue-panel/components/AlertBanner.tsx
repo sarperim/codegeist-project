@@ -1,18 +1,37 @@
 import React from 'react';
-import { SectionMessage, Stack, Strong, Text } from '@forge/react';
-import type { ConflictAlert } from '../../../shared/types';
+import { Button, SectionMessage, Stack, Strong, Text } from '@forge/react';
+import type { ConflictAlert, MatchedDocResult } from '../../../shared/types';
 
 interface AlertBannerProps {
+  docs: MatchedDocResult[];
   conflicts: ConflictAlert[];
+  busy: boolean;
+  onDismissOutdated: () => void;
+  onRescan: () => void;
 }
 
-export const AlertBanner: React.FC<AlertBannerProps> = ({ conflicts }) => {
-  if (conflicts.length === 0) {
+export const AlertBanner: React.FC<AlertBannerProps> = ({
+  docs,
+  conflicts,
+  busy,
+  onDismissOutdated,
+  onRescan,
+}) => {
+  const highConflicts = conflicts.filter((c) => c.severity === 'HIGH');
+  const outdatedDocs = docs.filter(
+    (d) => d.lifecycleStatus === 'DEPRECATED' || d.lifecycleStatus === 'SUPERSEDED'
+  );
+  const staleDocs = docs.filter(
+    (d) => d.latestPageVersion && d.pageVersion && d.latestPageVersion > d.pageVersion
+  );
+
+  if (
+    highConflicts.length === 0 &&
+    outdatedDocs.length === 0 &&
+    staleDocs.length === 0
+  ) {
     return null;
   }
-
-  const highConflicts = conflicts.filter((c) => c.severity === 'HIGH');
-  const warnings = conflicts.filter((c) => c.severity !== 'HIGH');
 
   return (
     <Stack space="space.100">
@@ -25,24 +44,52 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({ conflicts }) => {
           <Stack space="space.050">
             <Text>{alert.summary}</Text>
             <Text>
-              <Strong>Action:</Strong> {alert.recommendation}
+              <Strong>Tip:</Strong> Uncheck the conflicting rule on one spec card below
+              to grant a ticket exception and clear this conflict.
             </Text>
           </Stack>
         </SectionMessage>
       ))}
 
-      {warnings.map((alert) => (
+      {outdatedDocs.length > 0 && (
         <SectionMessage
-          key={alert.id}
           appearance="warning"
-          title="Outdated Specification Warning"
+          title={`Outdated Specification Warning (${outdatedDocs.length})`}
         >
-          <Stack space="space.050">
-            <Text>{alert.summary}</Text>
-            <Text>{alert.recommendation}</Text>
+          <Stack space="space.075">
+            {outdatedDocs.map((doc) => (
+              <Text key={doc.pageId}>
+                {`${doc.title} is ${doc.lifecycleStatus}${doc.supersededByRef ? ` (superseded by ${doc.supersededByRef})` : ''}.`}
+              </Text>
+            ))}
+            <Button
+              appearance="subtle"
+              isDisabled={busy}
+              onClick={onDismissOutdated}
+            >
+              Dismiss Outdated Spec(s)
+            </Button>
           </Stack>
         </SectionMessage>
-      ))}
+      )}
+
+      {staleDocs.length > 0 && (
+        <SectionMessage
+          appearance="information"
+          title="Confluence Spec Updated"
+        >
+          <Stack space="space.075">
+            {staleDocs.map((doc) => (
+              <Text key={doc.pageId}>
+                {`${doc.title} changed in Confluence (v${doc.pageVersion} → v${doc.latestPageVersion}).`}
+              </Text>
+            ))}
+            <Button appearance="subtle" isDisabled={busy} onClick={onRescan}>
+              Sync Latest Version
+            </Button>
+          </Stack>
+        </SectionMessage>
+      )}
     </Stack>
   );
 };
