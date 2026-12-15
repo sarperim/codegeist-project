@@ -194,6 +194,9 @@ permissions:
     - write:jira-work
     - manage:jira-configuration
     - read:page:confluence
+    - write:page:confluence
+    - read:label:confluence
+    - write:label:confluence
     - read:content:confluence
     - read:space:confluence
     - read:confluence-space.summary

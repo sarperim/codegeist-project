@@ -62,7 +62,12 @@ const ProjectSettingsApp: React.FC = () => {
         setAgentContextFieldId(data.settings.agentContextFieldId ?? '');
         setAvailableSpaces(data.spaces);
         setTextFields(data.textFields);
-        setSeedSpaceKey(data.settings.spaces[0] ?? data.spaces[0]?.key ?? '');
+        const preferredSpace =
+          data.settings.spaces[0] ??
+          data.spaces.find((s) => !s.key.startsWith('~'))?.key ??
+          data.spaces[0]?.key ??
+          '';
+        setSeedSpaceKey(preferredSpace);
       } catch (err) {
         if (!active) return;
         setMessage({
