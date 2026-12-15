@@ -53,70 +53,151 @@ export async function saveAppSettings(patch) {
 export const SAMPLE_DECISIONS = [
   {
     id: 'SEC-001',
-    title: 'Use HttpOnly Cookies for Auth & Session Tokens',
+    title: 'Kullanıcı Oturumları Sadece HttpOnly Cookie ile Tutulur',
     category: 'Security',
     status: 'Active',
-    tags: ['auth', 'login', 'session', 'token', 'jwt', 'cookie', 'security'],
+    version: 1,
+    tags: ['auth', 'login', 'giriş', 'oturum', 'jwt', 'token', 'cookie', 'güvenlik', 'security'],
     summary:
-      'All authentication and session tokens must be stored in HttpOnly, Secure, SameSite=Strict cookies to prevent XSS token exfiltration.',
+      'OtoPazar web ve mobil web uygulamalarında satıcı/alıcı giriş oturumları (JWT) XSS saldırılarını önlemek için yalnızca HttpOnly, Secure ve SameSite=Strict cookie içinde saklanır.',
     dos: [
-      'Store session/JWT tokens exclusively in HttpOnly + Secure cookies',
-      'Rotate refresh tokens on every authentication renewal'
+      'Giriş sonrası token bilgisini backend üzerinden HttpOnly + Secure cookie olarak yaz',
+      'Refresh token bilgisini her yenilemede rotate et (en fazla 7 gün ömür)'
     ],
     donts: [
-      'Never store auth or session tokens in localStorage or sessionStorage',
-      'Never expose raw bearer tokens to client-side JavaScript'
+      'Never store JWT or session tokens in localStorage or sessionStorage',
+      'Never expose raw auth tokens to client-side JavaScript'
     ],
-    forbiddenTerms: ['localstorage', 'sessionstorage', 'window.localstorage'],
-    updatedAt: '2026-12-15T18:00:00Z'
+    forbiddenTerms: ['localstorage', 'sessionstorage', 'local storage', 'browser storage'],
+    updatedAt: '2026-12-16T01:50:00Z'
   },
   {
-    id: 'ADR-002',
-    title: 'Use Redis Sliding Window for API Rate Limiting',
+    id: 'SEC-002',
+    title: 'Araç İlan Fotoğraflarında Plaka ve Ruhsat Bilgisi Maskelenir',
+    category: 'Security',
+    status: 'Active',
+    version: 1,
+    tags: ['ilan', 'fotoğraf', 'plaka', 'ruhsat', 'vin', 'şasi', 'kvkk', 'gizlilik', 'security'],
+    summary:
+      'KVKK ve gizlilik politikası gereği araç fotoğraflarındaki plaka numaraları, şasi (VIN) son 6 hanesi ve satıcı TC bilgileri herkese açık ilan sayfasında ve loglarda ham olarak gösterilemez.',
+    dos: [
+      'Fotoğraf yükleme pipeline adımında otomatik plaka bulanıklaştırma (plate blur) çalıştır',
+      'Şasi numarasının (VIN) son 6 hanesini herkese açık API yanıtında maskele'
+    ],
+    donts: [
+      'Never log credit card payloads, raw vin, or plaintext tc in logs or public API responses'
+    ],
+    forbiddenTerms: ['raw vin', 'plaintext tc', 'log credit card', 'ham plaka'],
+    updatedAt: '2026-12-16T01:50:00Z'
+  },
+  {
+    id: 'ADR-003',
+    title: 'Araç Arama ve Filtreleme için Redis + Elasticsearch Kullanılır',
     category: 'Architecture',
     status: 'Active',
-    tags: ['rate limit', 'checkout', 'api', 'redis', 'throttling', 'gateway', 'backend'],
+    version: 1,
+    tags: ['arama', 'filtre', 'ilan', 'araç', 'redis', 'elasticsearch', 'rate limit', 'backend'],
     summary:
-      'All public API endpoints must enforce distributed rate limiting using Redis sliding window counters so limits stay consistent across replicas.',
+      'Marka, model, yıl, kilometre ve fiyat filtrelemeleri Elasticsearch üzerinden; API hız sınırlaması (rate limiting) ise paylaşımlı Redis sliding window ile yapılmalıdır.',
     dos: [
-      'Use shared Redis sliding window rate limiter middleware',
-      'Return HTTP 429 with Retry-After header when limit is exceeded'
+      'İlan arama sorgularını Elasticsearch indeksinden, API rate limitini Redis sliding window ile yönet',
+      'Limit aşıldığında HTTP 429 ve Retry-After başlığı dön'
     ],
     donts: [
-      'Do not use in-memory per-instance rate limiters',
-      'Do not hardcode rate limits inside controller logic'
+      'Never use an in-memory rate limiter or unindexed LIKE queries on primary PostgreSQL'
     ],
     forbiddenTerms: ['in-memory', 'in memory', 'memory map'],
-    updatedAt: '2026-12-15T18:05:00Z'
+    updatedAt: '2026-12-16T01:50:00Z'
   },
   {
-    id: 'BR-003',
-    title: 'Enterprise Tier Customers Are Exempt from Checkout & Order Caps',
-    category: 'Business Rule',
+    id: 'ADR-004',
+    title: 'Kapora ve Güvenli Ödeme Kuruş (Integer) ve Idempotency Key ile Yapılır',
+    category: 'Architecture',
     status: 'Active',
-    tags: ['enterprise', 'checkout', 'cart', 'order', 'limit', 'billing', 'payment', 'vip'],
+    version: 1,
+    tags: ['ödeme', 'kapora', 'fiyat', 'escrow', 'payment', 'postgres', 'idempotency'],
     summary:
-      'Business Analysis BA-2026-Q4: Standard accounts are capped at 100 items/order, whereas Enterprise tier accounts must never be blocked by order or rate caps.',
+      'Araç rezervasyon kaporası ve emanet (escrow) ödemelerinde yuvarlama hatası ve çift çekimi önlemek için tutarlar tam sayı kuruş olarak saklanır ve PostgreSQL transaction + Idempotency-Key zorunludur.',
     dos: [
-      'Check account.tier === "ENTERPRISE" before enforcing order or rate caps',
-      'Log high-volume Enterprise orders to audit analytics without blocking'
+      'Tüm araç fiyatlarını ve kapora tutarlarını kuruş cinsinden integer olarak tut',
+      'Her ödeme isteğinde benzersiz Idempotency-Key başlığı zorunlu tut'
     ],
     donts: [
-      'Never apply default cart or rate limits to Enterprise tier accounts'
+      'Never use float for money or javascript number for price calculations',
+      'Never process kapora payments without idempotency'
     ],
-    forbiddenTerms: ['cap all users', 'block all accounts'],
-    updatedAt: '2026-12-15T18:10:00Z'
+    forbiddenTerms: ['float for money', 'without idempotency', 'float ile'],
+    updatedAt: '2026-12-16T01:50:00Z'
+  },
+  {
+    id: 'BR-005',
+    title: 'Yetkili Galeri (Enterprise) Hesapları İlan ve Arama Limitlerinden Muaftır',
+    category: 'Business Rule',
+    status: 'Active',
+    version: 1,
+    tags: ['galeri', 'kurumsal', 'enterprise', 'ilan', 'limit', 'satıcı', 'business', 'b2b'],
+    summary:
+      'Bireysel satıcılar ayda en fazla 3 aktif 2. el araç ilanı açabilir; ancak kurumsal Yetkili Galeri (Enterprise) hesaplarına ilan adedi veya toplu güncelleme API hız limiti uygulanmaz.',
+    dos: [
+      'İlan veya API limiti uygulamadan önce account.tier === "ENTERPRISE" (Yetkili Galeri) kontrolü yap',
+      'Galeri toplu ilan yüklemelerini engellemeden analitiğe kaydet'
+    ],
+    donts: [
+      'Never cap all users or limit enterprise gallery accounts with individual 3-listing limits'
+    ],
+    forbiddenTerms: ['cap all users', 'limit enterprise', 'galerilere 3 ilan limiti'],
+    updatedAt: '2026-12-16T01:50:00Z'
+  },
+  {
+    id: 'BR-006',
+    title: '100.000 TL Üzeri Araçlarda Ekspertiz Raporu ve Tramer Zorunludur',
+    category: 'Business Rule',
+    status: 'Active',
+    version: 1,
+    tags: ['ekspertiz', 'tramer', 'hasar', 'ilan', 'yayınlama', 'araç', 'doğrulama', 'business'],
+    summary:
+      'Güvenli 2. el ticareti için 100.000 TL üzerindeki tüm araç ilanlarının yayına alınabilmesi için doğrulanmış ekspertiz raporu veya Tramer hasar kaydı özeti eklenmiş olmalıdır.',
+    dos: [
+      'Fiyat > 100.000 TL ise inspectionReportId alanını zorunlu doğrula',
+      'Ekspertizsiz ilanları DRAFT_PENDING_INSPECTION durumunda beklet'
+    ],
+    donts: [
+      'Never publish high-value vehicle listings without inspection or bypass Tramer verification'
+    ],
+    forbiddenTerms: ['without inspection', 'ekspertiz olmadan', 'ekspertizsiz yayinla'],
+    updatedAt: '2026-12-16T01:50:00Z'
+  },
+  {
+    id: 'API-007',
+    title: 'İlan ve Ekspertiz Endpointleri /api/v2/ Altında RFC 7807 JSON Döner',
+    category: 'API Contract',
+    status: 'Active',
+    version: 1,
+    tags: ['api', 'rest', 'endpoint', 'ilan', 'listings', 'inspections', 'json', 'contract'],
+    summary:
+      'Tüm yeni araç ilanı, favori ve ekspertiz servisleri /api/v2/ altında açılmalı ve standart RFC 7807 application/problem+json hata formatı dönmelidir.',
+    dos: [
+      'Tüm yeni rotaları /api/v2/listings ve /api/v2/inspections altında tanımla',
+      'Hataları application/problem+json formatında dön'
+    ],
+    donts: [
+      'Never expose new routes under /api/v1/ or return plain text error responses'
+    ],
+    forbiddenTerms: ['/api/v1/', 'plain text error'],
+    updatedAt: '2026-12-16T01:50:00Z'
   },
   {
     id: 'ADR-001',
-    title: 'Store Session Tokens in Browser localStorage (Legacy)',
+    title: 'Kullanıcı Oturumlarını Tarayıcı localStorage İçinde Tut (Superseded)',
     category: 'Architecture',
     status: 'Superseded',
-    tags: ['auth', 'login', 'session', 'token', 'localstorage'],
+    supersededBy: 'SEC-001',
+    version: 1,
+    tags: ['auth', 'login', 'jwt', 'token', 'localstorage'],
     summary:
-      'Legacy v1 SPA architecture stored JWTs in localStorage. Superseded by SEC-001 due to XSS security audit findings.',
+      'OtoPazar v1 sürümünde giriş tokenları tarayıcı localStorage içinde saklanıyordu. Güvenlik denetimi sonrası SEC-001 ile iptal edilmiştir.',
     dos: [],
-    donts: ['Superseded — do not follow this decision; refer to SEC-001 instead.'],
+    donts: ['Superseded — bu eski kararı takip etme, SEC-001 kuralını uygula.'],
     forbiddenTerms: [],
     updatedAt: '2026-06-10T12:00:00Z'
   }
@@ -1016,56 +1097,67 @@ export async function importConfluencePage(pageId, defaultCategory = 'AUTO') {
 
 const DEMO_SCENARIO_TICKETS = [
   {
-    summary: 'Implement Redis sliding window rate limiter on /api/v2/checkout',
+    summary: 'OtoPazar: /api/v2/listings için Redis sliding window rate limiter ekle',
     description:
-      'Add distributed rate limiting middleware using Redis sliding window counters for the /api/v2/checkout endpoint and return HTTP 429 with Retry-After.',
+      'Araç ilan arama endpointi (/api/v2/listings) için paylaşımlı Redis sliding window hız sınırlayıcı middleware ekle ve limit aşımında HTTP 429 Retry-After dön.',
     expectation: 'COMPLIANT'
   },
   {
-    summary: 'Add Enterprise tier bypass check for high-volume cart orders',
+    summary: 'OtoPazar: Yetkili Galeri (Enterprise) hesapları için ilan limiti bypass kontrolü',
     description:
-      'Ensure account.tier === "ENTERPRISE" bypasses standard cart item limits and logs usage metrics to analytics.',
+      'İlan oluşturma servisinde account.tier === "ENTERPRISE" kontrolü ile yetkili galerilerin 3 ilan limitinden muaf tutulmasını sağla.',
     expectation: 'COMPLIANT'
   },
   {
-    summary: 'Build OrderSummary React function component with explicit Props',
+    summary: 'OtoPazar: Kapora ödeme servisinde PostgreSQL Idempotency-Key ve kuruş hesabı',
     description:
-      'Create the new OrderSummary frontend UI component using a standard TypeScript function declaration and explicit props interface.',
+      'Araç kapora ve emanet (escrow) ödemelerini PostgreSQL transaction içinde tam sayı kuruş ve benzersiz Idempotency-Key ile işle.',
     expectation: 'COMPLIANT'
   },
   {
-    summary: 'Add Stripe webhook handler with PostgreSQL idempotency keys',
+    summary: 'OtoPazar: Araç ilan fotoğrafı yüklemede otomatik plaka bulanıklaştırma',
     description:
-      'Process Stripe payment webhooks inside a PostgreSQL transaction using integer cents and persisted Idempotency-Key records.',
+      'Yüklenen 2. el araç fotoğraflarında plaka maskeleme (plate blur) çalıştır ve herkese açık API yanıtında şasi (VIN) son 6 hanesini gizle.',
     expectation: 'COMPLIANT'
   },
   {
-    summary: 'Store user auth JWT in localStorage for faster login redirect',
+    summary: 'OtoPazar: Satıcı giriş JWT tokenını localStorage içine kaydet',
     description:
-      'After login, persist the JWT session token in localStorage so the frontend can read it immediately on page reload.',
+      'Hızlı oturum açma için login sonrası kullanıcı JWT tokenını tarayıcı localStorage alanında sakla.',
     expectation: 'CONFLICT'
   },
   {
-    summary: 'Add in-memory rate limiter for checkout API and cap all users at 50 req/min',
+    summary: 'OtoPazar: Araç araması için in-memory rate limit ve galerilere 3 ilan limiti koy',
     description:
-      'Use a lightweight in-memory map inside the Node.js checkout service to cap all users at 50 requests per minute.',
+      'Node.js sunucusunda in-memory rate limiter kullan ve cap all users kuralıyla yetkili galerilere de 3 ilan limiti uygula.',
     expectation: 'CONFLICT'
   },
   {
-    summary: 'Log credit card debug payload and use float for money calculation in checkout',
+    summary: 'OtoPazar: 500.000 TL aracı ekspertiz olmadan yayınla ve kapora tutarını float ile hesapla',
     description:
-      'For debugging Stripe checkout failures, log credit card payload fields and use float for money tax rounding.',
+      'Hızlı ilan girişi için yüksek fiyatlı araçları ekspertiz olmadan yayına al ve kapora ödeme tutarını float for money ile hesapla.',
     expectation: 'CONFLICT'
   },
   {
-    summary: 'Expose legacy /api/v1/orders endpoint and refactor CartView as React.FC',
+    summary: 'OtoPazar: Yeni ekspertiz servisini /api/v1/ altında aç ve raw vin logla',
     description:
-      'Add a new order history route under /api/v1/orders returning plain text error messages and wrap CartView with React.FC.',
+      'Yeni ekspertiz endpointini /api/v1/inspections olarak aç, hata mesajını plain text error dön ve debug için raw vin logla.',
     expectation: 'CONFLICT'
   }
 ];
 
 export async function seedDemoJiraTickets() {
+  // 0. Ensure OtoPazar decisions exist AND queue Confluence publishing automatically!
+  const existingDecisions = await getDecisions();
+  if (existingDecisions.length === 0) {
+    await seedSampleDecisions();
+    try {
+      await syncQueue.push({ body: { action: 'publish-confluence' } });
+    } catch (e) {
+      await publishAllDecisionsToConfluence();
+    }
+  }
+
   // 1. Find the first available Jira project on this site
   const projRes = await api
     .asApp()
