@@ -1,0 +1,257 @@
+modules:
+  jira:globalPage:
+    - key: jira-global-page
+      resource: decision-guard-ui
+      resolver:
+        function: resolver
+      title: DecisionGuard Hub
+  jira:projectPage:
+    - key: jira-project-page
+      resource: decision-guard-ui
+      resolver:
+        function: resolver
+      title: DecisionGuard
+  jira:issuePanel:
+    - key: jira-issue-panel
+      resource: decision-guard-ui
+      resolver:
+        function: resolver-2
+      title: DecisionGuard Context
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  trigger:
+    - key: auto-link-on-issue-event
+      function: onIssueEventFn
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+  rovo:agent:
+    - key: decision-guard-agent
+      name: DecisionGuard Architect
+      description: >-
+        Governs Jira tickets with Architecture Decisions (ADRs), Business Analysis
+        rules, and Security constraints. Extracts structured decisions from
+        uploaded Markdown documents, detects conflicts, and links relevant
+        decisions to Jira issues.
+      prompt: >-
+        You are DecisionGuard Architect, an expert Staff Software Architect and
+        Business Analyst. Always follow the decision-guard skill workflow.
+        When auditing a Jira ticket, call get-ticket-context and search-decisions
+        to catch both explicit and semantic contradictions against Active
+        decisions, then link relevant decisions with link-decision-to-ticket.
+        When asked to parse an uploaded document (doc-...), call get-uploaded-doc
+        and save each distinct decision using save-decision with clear Do's,
+        Don'ts, tags, and forbiddenTerms. When asked to validate an implementation
+        plan, call check-plan-compliance.
+      conversationStarters:
+        - Audit this Jira ticket for architecture and business rule conflicts
+        - Search our active security and architecture decisions
+        - Check if my implementation plan complies with our governing decisions
+      actions:
+        - get-ticket-context
+        - search-decisions
+        - check-plan-compliance
+        - link-decision-to-ticket
+        - save-decision
+        - get-uploaded-doc
+      skills:
+        - decision-guard-skill
+  rovo:skill:
+    - key: decision-guard-skill
+      source:
+        dir: skills/decision-guard
+      dependencies:
+        tools:
+          - get-ticket-context
+          - search-decisions
+          - check-plan-compliance
+          - link-decision-to-ticket
+          - save-decision
+          - get-uploaded-doc
+  rovo:mcp:
+    - key: decision-guard-mcp
+      name: DecisionGuard MCP Server
+      tools:
+        - get-ticket-context
+        - search-decisions
+        - check-plan-compliance
+        - link-decision-to-ticket
+        - save-decision
+        - get-uploaded-doc
+  action:
+    - key: get-ticket-context
+      name: Get Ticket With Decision Context
+      function: getTicketContextFn
+      actionVerb: GET
+      description: >-
+        Fetches a Jira ticket along with its curated MCP Context Pack: active
+        linked Architecture Decisions, Business Rules, Security Constraints,
+        suggested matches, and conflict alerts.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key, such as KAN-1 or PROJ-42
+    - key: search-decisions
+      name: Search DecisionGuard Hub
+      function: searchDecisionsFn
+      actionVerb: GET
+      description: >-
+        Searches stored Architecture Decisions (ADRs), Business Rules, Security
+        Constraints, and API Contracts by keyword or category.
+      inputs:
+        query:
+          title: Search Query
+          type: string
+          required: false
+          description: Keywords to search across titles, summaries, tags, and rules
+        category:
+          title: Category Filter
+          type: string
+          required: false
+          description: Optional filter (ALL, Architecture, Security, Business Rule, API Contract)
+    - key: check-plan-compliance
+      name: Check Plan Compliance Against Decisions
+      function: checkPlanComplianceFn
+      actionVerb: GET
+      description: >-
+        Validates a developer or AI coding agent implementation plan against all
+        Active governing decisions for a Jira ticket and reports any violations.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: false
+          description: Optional Jira issue key to include ticket-linked decisions
+        proposedPlan:
+          title: Proposed Implementation Plan
+          type: string
+          required: true
+          description: The implementation plan or code approach to verify against team decisions
+    - key: link-decision-to-ticket
+      name: Link Decision to Jira Ticket
+      function: linkDecisionFn
+      actionVerb: UPDATE
+      description: Links an existing DecisionGuard record ID to a Jira ticket.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Target Jira issue key, e.g. KAN-1
+        decisionId:
+          title: Decision ID
+          type: string
+          required: true
+          description: Decision ID from DecisionGuard Hub, e.g. SEC-001 or ADR-002
+    - key: save-decision
+      name: Save Decision to DecisionGuard Hub
+      function: saveDecisionFn
+      actionVerb: CREATE
+      description: >-
+        Saves a newly extracted Architecture Decision, Business Rule, Security
+        Constraint, or API Contract into DecisionGuard Hub.
+      inputs:
+        title:
+          title: Title
+          type: string
+          required: true
+          description: Concise decision title
+        category:
+          title: Category
+          type: string
+          required: true
+          description: One of Architecture, Security, Business Rule, API Contract
+        summary:
+          title: Summary
+          type: string
+          required: true
+          description: Clear summary of the decision and rationale
+        status:
+          title: Status
+          type: string
+          required: false
+          description: Active or Superseded (defaults to Active)
+        tags:
+          title: Tags
+          type: string
+          required: false
+          description: Comma-separated matching keywords
+        dos:
+          title: Do Rules
+          type: string
+          required: false
+          description: Newline-separated required practices
+        donts:
+          title: Don't Rules
+          type: string
+          required: false
+          description: Newline-separated prohibited practices
+        forbiddenTerms:
+          title: Forbidden Terms
+          type: string
+          required: false
+          description: Comma-separated anti-pattern keywords that trigger conflict alerts on tickets
+    - key: get-uploaded-doc
+      name: Get Uploaded Markdown Document
+      function: getUploadedDocFn
+      actionVerb: GET
+      description: >-
+        Retrieves the raw text of a Markdown or design document staged in
+        DecisionGuard Hub so Rovo can extract structured decisions from it.
+      inputs:
+        docId:
+          title: Document ID
+          type: string
+          required: true
+          description: Staged document identifier, e.g. doc-abc123
+  function:
+    - key: resolver
+      handler: jira-global-page.handler
+    - key: resolver-2
+      handler: jira-issue-panel.handler
+    - key: getTicketContextFn
+      handler: rovo-actions.getTicketContextAction
+    - key: searchDecisionsFn
+      handler: rovo-actions.searchDecisionsAction
+    - key: checkPlanComplianceFn
+      handler: rovo-actions.checkPlanComplianceAction
+    - key: linkDecisionFn
+      handler: rovo-actions.linkDecisionAction
+    - key: saveDecisionFn
+      handler: rovo-actions.saveDecisionAction
+    - key: getUploadedDocFn
+      handler: rovo-actions.getUploadedDocAction
+    - key: onIssueEventFn
+      handler: triggers/issue-trigger.onIssueEvent
+resources:
+  - key: decision-guard-ui
+    path: static/decision-guard-ui/dist
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:page:confluence
+  content:
+    styles:
+      - 'unsafe-inline'
+  external:
+    fetch:
+      backend:
+        - 'generativelanguage.googleapis.com'
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/140b2d2d-4e67-4aa1-ac1b-b549777a8d07
+  rovo:
+    tag: decguard
+    description: Link Architecture Decisions & Business Rules to Jira tickets via Rovo and MCP.
+    keywords:
+      - architecture
+      - adr
+      - decisions
+      - mcp
+      - guardrails

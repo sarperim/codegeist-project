@@ -1,0 +1,7 @@
+node_modules/
+**/node_modules/
+static/decision-guard-ui/dist/
+.DS_Store
+.env
+.env.*
+*.log
