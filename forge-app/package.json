@@ -1,0 +1,24 @@
+{
+  "name": "specguard-forge-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpecGuard Atlassian Forge app for ADR/BA spec guardrails via Rovo and Forge MCP",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/kvs": "^2.1.4",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.2.64",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

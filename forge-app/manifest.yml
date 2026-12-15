@@ -1,0 +1,176 @@
+# Run 'forge register' to populate app.id before deploying to an Atlassian Cloud site.
+app:
+  runtime:
+    name: nodejs22.x
+  rovo:
+    description: Links Confluence ADRs & BA specs to Jira issues, detects conflicts, and exposes structured coding-agent guardrails via Rovo and MCP.
+    categories:
+      - Developer Tools
+      - Productivity
+
+modules:
+  jira:issuePanel:
+    - key: specguard-issue-panel
+      resource: issue-panel-ui
+      render: native
+      resolver:
+        function: panel-resolver
+      title: SpecGuard — Agent Specs & ADRs
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  jira:projectSettingsPage:
+    - key: specguard-project-settings
+      resource: project-settings-ui
+      render: native
+      resolver:
+        function: settings-resolver
+      title: SpecGuard Settings
+
+  trigger:
+    - key: specguard-issue-trigger
+      function: issue-trigger-fn
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+
+  rovo:agent:
+    - key: specguard-rovo-agent
+      name: SpecGuard Architect
+      description: Audits Jira tickets against Confluence ADRs & BA specs, detects subtle conflicts, and syncs MUST/MUST NOT guardrails for coding agents.
+      prompt: resource:rovo-prompt
+      conversationStarters:
+        - Audit this Jira issue for applicable ADRs and BA specs
+        - Check if any linked ADRs are deprecated or conflicting
+        - Extract MUST/MUST NOT guardrails and sync Agent Context
+      actions:
+        - find-candidate-specs
+        - get-issue-spec-state
+        - save-issue-guardrails
+      skills:
+        - adr-compliance-audit
+
+  rovo:skill:
+    - key: adr-compliance-audit
+      name: ADR & BA Spec Compliance Audit
+      description: Reusable methodology for matching Jira work items to Confluence ADRs/BA specs, identifying deprecated or contradicting decisions, and producing MUST/MUST NOT verification checklists.
+      filename: skills/adr-compliance-audit/SKILL.md
+
+  rovo:mcp:
+    - key: specguard-mcp-server
+      tools:
+        - action: mcp-get-issue-guardrails
+          actionVerb: GET
+          name: Get Issue Guardrails
+          description: Returns approved linked Confluence ADRs/BA specs, Page IDs, MUST/MUST NOT rules, and conflict alerts for a Jira issue.
+          schema: issue-key-schema
+        - action: mcp-search-specs
+          actionVerb: GET
+          name: Search Architecture Specs
+          description: Searches configured Confluence spaces and ADR/BA labels for relevant specification pages.
+          schema: search-specs-schema
+        - action: mcp-get-checklist
+          actionVerb: GET
+          name: Get Compliance Checklist
+          description: Returns the MUST/MUST NOT verification checklist and active conflicts for a Jira issue so coding agents can self-verify diffs.
+          schema: issue-key-schema
+
+  action:
+    - key: find-candidate-specs
+      name: Find Candidate Specs
+      function: rovo-find-specs
+      actionVerb: GET
+      description: Runs the configured Confluence CQL pre-filter to retrieve candidate ADR and BA spec pages.
+    - key: get-issue-spec-state
+      name: Get Issue Spec State
+      function: rovo-get-state
+      actionVerb: GET
+      description: Retrieves the Jira issue details, currently linked docs, and human overrides.
+    - key: save-issue-guardrails
+      name: Save Issue Guardrails
+      function: rovo-save-guardrails
+      actionVerb: UPDATE
+      description: Saves Rovo-audited specs, MUST/MUST NOT rules, and conflicts, then syncs Remote Links and Agent Context on Jira.
+    - key: mcp-get-issue-guardrails
+      function: mcp-get-guardrails-fn
+      schemas:
+        - key: issue-key-schema
+          inputSchema:
+            type: object
+            properties:
+              issueKey:
+                type: string
+                description: Jira issue key (e.g. PROJ-12)
+            required:
+              - issueKey
+            additionalProperties: false
+    - key: mcp-search-specs
+      function: mcp-search-specs-fn
+      schemas:
+        - key: search-specs-schema
+          inputSchema:
+            type: object
+            properties:
+              projectKey:
+                type: string
+                description: Jira project key (e.g. PROJ)
+              query:
+                type: string
+                description: Technical keywords or feature description
+            required:
+              - projectKey
+              - query
+            additionalProperties: false
+    - key: mcp-get-checklist
+      function: mcp-get-checklist-fn
+      schemas:
+        - key: issue-key-schema
+          inputSchema:
+            type: object
+            properties:
+              issueKey:
+                type: string
+                description: Jira issue key (e.g. PROJ-12)
+            required:
+              - issueKey
+            additionalProperties: false
+
+  function:
+    - key: panel-resolver
+      handler: backend/index.panelHandler
+    - key: settings-resolver
+      handler: backend/index.settingsHandler
+    - key: issue-trigger-fn
+      handler: backend/index.issueTriggerHandler
+    - key: rovo-find-specs
+      handler: backend/index.rovoFindSpecs
+    - key: rovo-get-state
+      handler: backend/index.rovoGetState
+    - key: rovo-save-guardrails
+      handler: backend/index.rovoSaveGuardrails
+    - key: mcp-get-guardrails-fn
+      handler: backend/index.mcpGetGuardrails
+    - key: mcp-search-specs-fn
+      handler: backend/index.mcpSearchSpecs
+    - key: mcp-get-checklist-fn
+      handler: backend/index.mcpGetChecklist
+
+resources:
+  - key: issue-panel-ui
+    path: src/frontend/issue-panel/index.tsx
+  - key: project-settings-ui
+    path: src/frontend/project-settings/index.tsx
+  - key: rovo-prompt
+    path: src/backend/rovo/agentPrompt.txt
+  - key: rovo-skills
+    path: src/backend/rovo
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - manage:jira-configuration
+    - read:page:confluence
+    - read:content:confluence
+    - read:space:confluence
+    - search:confluence
+    - storage:app

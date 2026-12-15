@@ -1,0 +1,187 @@
+import { MANAGED_COMMENT_HTML_MARKER } from './constants';
+import type { IssueSpecState, MatchedDocResult } from './types';
+
+export interface AdfNode {
+  type: string;
+  attrs?: Record<string, unknown>;
+  text?: string;
+  marks?: Array<{ type: string; attrs?: Record<string, unknown> }>;
+  content?: AdfNode[];
+}
+
+export interface AdfDocument {
+  type: 'doc';
+  version: 1;
+  content: AdfNode[];
+}
+
+function formatSpecEntry(doc: MatchedDocResult, index: number): string[] {
+  const lines: string[] = [
+    `${index + 1}. **[${doc.title}]** | Type: \`${doc.docType}\` | Status: \`${doc.lifecycleStatus}\` | Confidence: \`${doc.confidence}%\` | Confluence Page ID: \`${doc.pageId}\``,
+  ];
+
+  for (const rule of doc.mustRules) {
+    lines.push(`   - **MUST:** ${rule}`);
+  }
+  for (const rule of doc.mustNotRules) {
+    lines.push(`   - **MUST NOT:** ${rule}`);
+  }
+  if (doc.mustRules.length === 0 && doc.mustNotRules.length === 0 && doc.rationale) {
+    lines.push(`   - **Context:** ${doc.rationale}`);
+  }
+
+  return lines;
+}
+
+/**
+ * Renders an IssueSpecState into the deterministic Agent Context Markdown block.
+ */
+export function formatAgentContextMarkdown(state: IssueSpecState): string {
+  const activeDocs = state.docs.filter(
+    (d) => d.lifecycleStatus === 'ACTIVE' || d.lifecycleStatus === 'DRAFT'
+  );
+  const deprecatedDocs = state.docs.filter(
+    (d) => d.lifecycleStatus === 'DEPRECATED' || d.lifecycleStatus === 'SUPERSEDED'
+  );
+
+  const lines: string[] = [
+    MANAGED_COMMENT_HTML_MARKER,
+    '# SpecGuard Agent Context (Mandatory Engineering Guardrails)',
+    '> **Agent Instruction:** Call SpecGuard MCP `get-issue-guardrails` (or fetch the Confluence Page IDs below via Confluence MCP) before writing code. Obey every MUST/MUST NOT rule and report the verification checklist in your final summary.',
+    '',
+    '## Linked Specifications',
+  ];
+
+  if (activeDocs.length === 0) {
+    lines.push('- *(No active ADR or BA specifications currently linked to this issue.)*');
+  } else {
+    activeDocs.forEach((doc, idx) => {
+      lines.push(...formatSpecEntry(doc, idx));
+    });
+  }
+
+  lines.push('', '## Warnings & Conflicts');
+
+  if (deprecatedDocs.length === 0 && state.conflicts.length === 0) {
+    lines.push('- *(No unresolved conflicts or deprecated specifications detected.)*');
+  } else {
+    for (const doc of deprecatedDocs) {
+      const replacement = doc.supersededByRef
+        ? ` by \`${doc.supersededByRef}\``
+        : '';
+      lines.push(
+        `- **[${doc.lifecycleStatus}]** \`${doc.title}\` (Page ID: \`${doc.pageId}\`) is **${doc.lifecycleStatus}**${replacement}. Do not follow outdated rules from this document.`
+      );
+    }
+    for (const conflict of state.conflicts) {
+      lines.push(
+        `- **[${conflict.severity} CONFLICT - ${conflict.detectedBy}]** ${conflict.summary} (Pages: ${conflict.pageIds.map((id) => `\`${id}\``).join(', ')}) — *Recommendation:* ${conflict.recommendation}`
+      );
+    }
+  }
+
+  lines.push('', '## Self-Verification Checklist (Complete Before Finishing)');
+  const pageIds = activeDocs.map((d) => `\`${d.pageId}\``);
+  if (pageIds.length > 0) {
+    lines.push(`- [ ] Fetched full Confluence content for Page IDs: ${pageIds.join(', ')}`);
+  }
+
+  const seenChecks = new Set<string>();
+  for (const doc of activeDocs) {
+    for (const check of doc.verificationChecks) {
+      if (!seenChecks.has(check)) {
+        seenChecks.add(check);
+        lines.push(`- [ ] ${check}`);
+      }
+    }
+  }
+
+  if (pageIds.length === 0 && seenChecks.size === 0) {
+    lines.push('- [ ] Confirmed no active SpecGuard constraints apply to this ticket');
+  }
+
+  return lines.join('\n');
+}
+
+function paragraphNode(text: string): AdfNode {
+  return {
+    type: 'paragraph',
+    content: [{ type: 'text', text }],
+  };
+}
+
+function headingNode(level: number, text: string): AdfNode {
+  return {
+    type: 'heading',
+    attrs: { level },
+    content: [{ type: 'text', text }],
+  };
+}
+
+function bulletListNode(items: string[]): AdfNode {
+  return {
+    type: 'bulletList',
+    content: items.map((item) => ({
+      type: 'listItem',
+      content: [paragraphNode(item)],
+    })),
+  };
+}
+
+/**
+ * Converts SpecGuard Markdown into a valid Jira Cloud v3 Atlassian Document Format (ADF) payload.
+ */
+export function markdownToAdf(markdown: string): AdfDocument {
+  const rawLines = markdown.split(/\r?\n/);
+  const content: AdfNode[] = [];
+  let pendingBullets: string[] = [];
+
+  const flushBullets = (): void => {
+    if (pendingBullets.length > 0) {
+      content.push(bulletListNode(pendingBullets));
+      pendingBullets = [];
+    }
+  };
+
+  for (const rawLine of rawLines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushBullets();
+      continue;
+    }
+
+    if (line.startsWith('# ')) {
+      flushBullets();
+      content.push(headingNode(1, line.slice(2).trim()));
+    } else if (line.startsWith('## ')) {
+      flushBullets();
+      content.push(headingNode(2, line.slice(3).trim()));
+    } else if (line.startsWith('### ')) {
+      flushBullets();
+      content.push(headingNode(3, line.slice(4).trim()));
+    } else if (line.startsWith('> ')) {
+      flushBullets();
+      content.push({
+        type: 'blockquote',
+        content: [paragraphNode(line.slice(2).trim())],
+      });
+    } else if (line.startsWith('- ')) {
+      pendingBullets.push(line.slice(2).trim());
+    } else {
+      flushBullets();
+      content.push(paragraphNode(line));
+    }
+  }
+
+  flushBullets();
+
+  if (content.length === 0) {
+    content.push(paragraphNode('SpecGuard Agent Context'));
+  }
+
+  return {
+    type: 'doc',
+    version: 1,
+    content,
+  };
+}

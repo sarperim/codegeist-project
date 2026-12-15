@@ -1,0 +1,154 @@
+export type DocType = 'ADR' | 'BA_SPEC' | 'ARCHITECTURE' | 'SECURITY';
+export type LifecycleStatus = 'ACTIVE' | 'DEPRECATED' | 'SUPERSEDED' | 'DRAFT';
+export type LinkSource = 'AUTO_CQL' | 'ROVO_AUDIT' | 'MANUAL_PIN';
+export type SyncedTarget = 'CUSTOM_FIELD' | 'MANAGED_COMMENT' | 'REMOTE_LINKS_ONLY' | 'NONE';
+export type AuditLevel = 'AUTO_CQL' | 'ROVO_AUDITED';
+
+export interface ProjectSettings {
+  projectKey: string;
+  spaces: string[];
+  labels: string[];
+  agentContextFieldId?: string;
+  autoSync: boolean;
+  minConfidence: number;
+  commentFallback: boolean;
+}
+
+export interface MatchedDocResult {
+  pageId: string;
+  title: string;
+  spaceKey: string;
+  url: string;
+  docType: DocType;
+  lifecycleStatus: LifecycleStatus;
+  supersededByRef?: string;
+  confidence: number;
+  source: LinkSource;
+  rationale: string;
+  mustRules: string[];
+  mustNotRules: string[];
+  verificationChecks: string[];
+  pageVersion?: number;
+}
+
+export interface ConflictAlert {
+  id: string;
+  severity: 'HIGH' | 'MEDIUM';
+  pageIds: string[];
+  summary: string;
+  recommendation: string;
+  detectedBy: 'HEURISTIC' | 'ROVO';
+}
+
+export interface IssueSpecState {
+  issueKey: string;
+  projectKey: string;
+  docs: MatchedDocResult[];
+  conflicts: ConflictAlert[];
+  pinnedPageIds: string[];
+  removedPageIds: string[];
+  sourceHash: string;
+  managedCommentId?: string;
+  syncedTarget: SyncedTarget;
+  auditLevel: AuditLevel;
+  lastSyncedAt?: string;
+  lastError?: string;
+}
+
+export interface ConfluenceCandidate {
+  pageId: string;
+  title: string;
+  spaceKey: string;
+  url: string;
+  labels: string[];
+  plainText: string;
+  pageVersion?: number;
+}
+
+export interface JiraIssueData {
+  issueKey: string;
+  projectKey: string;
+  summary: string;
+  descriptionText: string;
+  labels: string[];
+  components: string[];
+}
+
+export interface McpGuardrailsResponse {
+  issueKey: string;
+  auditLevel: AuditLevel;
+  activeSpecs: Array<{
+    pageId: string;
+    title: string;
+    docType: DocType;
+    url: string;
+    confidence: number;
+    mustRules: string[];
+    mustNotRules: string[];
+  }>;
+  warnings: Array<{
+    pageId: string;
+    title: string;
+    lifecycleStatus: LifecycleStatus;
+    supersededByRef?: string;
+  }>;
+  conflicts: ConflictAlert[];
+  instruction: string;
+}
+
+export interface McpSearchSpecsResponse {
+  projectKey: string;
+  query: string;
+  results: Array<{
+    pageId: string;
+    title: string;
+    docType: DocType;
+    lifecycleStatus: LifecycleStatus;
+    confidence: number;
+    url: string;
+    mustRules: string[];
+    mustNotRules: string[];
+  }>;
+}
+
+export interface McpChecklistResponse {
+  issueKey: string;
+  hasBlockingConflicts: boolean;
+  conflicts: ConflictAlert[];
+  checklist: Array<{
+    id: string;
+    pageId: string;
+    docTitle: string;
+    ruleType: 'MUST' | 'MUST_NOT';
+    requirement: string;
+  }>;
+}
+
+export interface PanelStateResponse {
+  state: IssueSpecState;
+  settings: ProjectSettings;
+}
+
+export interface SearchDocsResponse {
+  candidates: Array<{
+    pageId: string;
+    title: string;
+    spaceKey: string;
+    url: string;
+    docType: DocType;
+    lifecycleStatus: LifecycleStatus;
+    labels: string[];
+  }>;
+}
+
+export interface SettingsPageDataResponse {
+  settings: ProjectSettings;
+  spaces: Array<{ key: string; name: string }>;
+  textFields: Array<{ id: string; name: string }>;
+}
+
+export interface CreateFieldResponse {
+  fieldId: string;
+  fieldName: string;
+  settings: ProjectSettings;
+}
