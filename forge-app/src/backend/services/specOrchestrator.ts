@@ -154,28 +154,64 @@ export async function pinIssueDoc(
 
 export async function applyRovoAudit(
   issueKey: string,
-  rovoDocs: MatchedDocResult[],
-  rovoConflicts: ConflictAlert[]
+  rovoDocs: Array<Partial<MatchedDocResult> & { pageId?: string }>,
+  rovoConflicts: Array<Partial<ConflictAlert>>
 ): Promise<IssueSpecState> {
-  const issue = await getIssue(issueKey, true);
+  const issue = await getIssue(issueKey, false);
   const projectKey = issue.projectKey.toUpperCase();
   const settings = await getProjectSettings(projectKey);
   const existing = await getIssueState(issueKey);
+  const existingById = new Map((existing?.docs ?? []).map((d) => [d.pageId, d]));
 
-  const normalizedIncoming = rovoDocs.map((d) => ({
-    ...d,
-    source: 'ROVO_AUDIT' as const,
-  }));
+  const normalizedIncoming: MatchedDocResult[] = rovoDocs
+    .filter((d): d is Partial<MatchedDocResult> & { pageId: string } => Boolean(d?.pageId))
+    .map((d) => {
+      const prev = existingById.get(String(d.pageId));
+      const mustRules = Array.isArray(d.mustRules) ? d.mustRules : prev?.mustRules ?? [];
+      const mustNotRules = Array.isArray(d.mustNotRules)
+        ? d.mustNotRules
+        : prev?.mustNotRules ?? [];
+      const verificationChecks =
+        Array.isArray(d.verificationChecks) && d.verificationChecks.length > 0
+          ? d.verificationChecks
+          : [
+              ...mustRules.map((r) => `MUST: ${r}`),
+              ...mustNotRules.map((r) => `MUST NOT: ${r}`),
+            ];
+
+      return {
+        pageId: String(d.pageId),
+        title: d.title ?? prev?.title ?? 'Untitled Spec',
+        spaceKey: d.spaceKey ?? prev?.spaceKey ?? '',
+        url: d.url ?? prev?.url ?? '',
+        docType: d.docType ?? prev?.docType ?? 'ADR',
+        lifecycleStatus: d.lifecycleStatus ?? prev?.lifecycleStatus ?? 'ACTIVE',
+        supersededByRef: d.supersededByRef ?? prev?.supersededByRef,
+        confidence: typeof d.confidence === 'number' ? d.confidence : prev?.confidence ?? 85,
+        source: 'ROVO_AUDIT',
+        rationale: d.rationale ?? prev?.rationale ?? 'Audited by Rovo SpecGuard Architect.',
+        mustRules,
+        mustNotRules,
+        verificationChecks,
+        pageVersion: d.pageVersion ?? prev?.pageVersion,
+      };
+    });
 
   const mergedDocs = mergeIssueDocs(normalizedIncoming, existing, {
     preserveRovo: false,
   });
 
-  const normalizedRovoConflicts = rovoConflicts.map((c, idx) => ({
-    ...c,
-    id: c.id || `rovo:${idx}:${c.pageIds.join(':')}`,
-    detectedBy: 'ROVO' as const,
-  }));
+  const normalizedRovoConflicts: ConflictAlert[] = rovoConflicts.map((c, idx) => {
+    const pageIds = Array.isArray(c.pageIds) ? c.pageIds.map(String) : [];
+    return {
+      id: c.id || `rovo:${idx}:${pageIds.join(':')}`,
+      severity: c.severity === 'HIGH' ? 'HIGH' : 'MEDIUM',
+      pageIds,
+      summary: c.summary ?? 'Potential specification conflict detected by Rovo.',
+      recommendation: c.recommendation ?? 'Review with architect before implementing.',
+      detectedBy: 'ROVO',
+    };
+  });
 
   const conflicts = detectConflicts(mergedDocs, normalizedRovoConflicts);
 
