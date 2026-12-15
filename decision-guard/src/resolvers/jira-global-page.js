@@ -21,6 +21,8 @@ import {
   saveAppSettings
 } from '../services/decisions';
 
+import { handleArchitectChat } from '../services/chat';
+
 const syncQueue = new Queue({ key: 'decision-sync-queue' });
 
 const resolver = new Resolver();
@@ -104,6 +106,10 @@ resolver.define('getSettings', async () => {
 
 resolver.define('saveSettings', async ({ payload }) => {
   return saveAppSettings(payload || {});
+});
+
+resolver.define('chatWithArchitect', async ({ payload }) => {
+  return handleArchitectChat(payload || {});
 });
 
 export const handler = resolver.getDefinitions();

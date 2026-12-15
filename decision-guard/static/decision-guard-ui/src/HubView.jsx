@@ -87,6 +87,11 @@ export default function HubView() {
     confluenceRootTitle: 'DecisionGuard Specs'
   });
   const [rovoPrompt, setRovoPrompt] = useState('');
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const [rovoAvailable, setRovoAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [filterCat, setFilterCat] = useState('ALL');
@@ -166,30 +171,70 @@ export default function HubView() {
   };
 
   const handleAskRovoCommand = async (customPrompt) => {
-    const promptText = (customPrompt || rovoPrompt || '').trim();
+    const promptText = (customPrompt || rovoPrompt || chatInput || '').trim();
     if (!promptText) return;
+
+    setChatOpen(true);
+    setRovoPrompt('');
+    setChatInput('');
+    const nextHistory = [...chatMessages, { role: 'user', text: promptText }];
+    setChatMessages(nextHistory);
+    setChatBusy(true);
+
+    try {
+      const res = await invoke('chatWithArchitect', {
+        message: promptText,
+        history: chatMessages,
+        selectedDecisionId: selectedDecision?.id || null
+      });
+      setChatMessages([
+        ...nextHistory,
+        {
+          role: 'assistant',
+          text: res?.reply || 'Done.',
+          actionsTaken: res?.actionsTaken || []
+        }
+      ]);
+      if (res?.decisions) {
+        setDecisions(res.decisions);
+        loadAll();
+      }
+    } catch (err) {
+      setChatMessages([
+        ...nextHistory,
+        {
+          role: 'assistant',
+          text: `Error: ${err?.message || 'Could not reach Architect backend.'}`
+        }
+      ]);
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const handleOpenExternalRovo = async () => {
+    const lastUser = [...chatMessages].reverse().find((m) => m.role === 'user');
     try {
       await rovo.open({
         type: 'forge',
         agentKey: 'decision-guard-agent',
         agentName: 'DecisionGuard Architect',
-        prompt: promptText
-      });
-      setRovoPrompt('');
-      setBanner({
-        type: 'info',
-        text: 'Opened Rovo Architect. Click Refresh after Rovo finishes updating decisions.'
+        prompt: lastUser?.text || 'Summarize our active DecisionGuard guardrails.'
       });
     } catch (err) {
       setBanner({
         type: 'warning',
-        text: `Could not open Rovo automatically (${err?.message || 'check Rovo availability'}).`
+        text: 'Atlassian Rovo side panel is not enabled on this dev site — you can continue chatting right here in Architect Chat!'
       });
     }
   };
 
   useEffect(() => {
     loadAll();
+    rovo
+      .isEnabled()
+      .then((ok) => setRovoAvailable(Boolean(ok)))
+      .catch(() => setRovoAvailable(false));
   }, []);
 
   const loadConfluence = async () => {
@@ -1550,6 +1595,92 @@ export default function HubView() {
           </div>
         )}
       </div>
+
+      {/* ==================== LIVE ARCHITECT CHAT DRAWER ==================== */}
+      {chatOpen && (
+        <div
+          className="dg-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setChatOpen(false);
+          }}
+        >
+          <aside className="dg-drawer">
+            <div className="dg-drawer-head">
+              <div className="dg-meta-row">
+                <IconSparkles size={16} />
+                <strong style={{ fontSize: 15 }}>DecisionGuard Architect Chat</strong>
+              </div>
+              <div className="dg-actions">
+                {rovoAvailable && (
+                  <button
+                    className="dg-btn dg-btn-subtle dg-btn-sm"
+                    onClick={handleOpenExternalRovo}
+                  >
+                    Open in Rovo
+                  </button>
+                )}
+                <button
+                  className="dg-btn dg-btn-ghost dg-btn-sm dg-btn-icon"
+                  onClick={() => setChatOpen(false)}
+                >
+                  <IconX size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="dg-chat-messages">
+              {chatMessages.map((m, idx) => (
+                <div
+                  key={idx}
+                  className={`dg-msg ${
+                    m.role === 'user' ? 'dg-msg-user' : 'dg-msg-assistant'
+                  }`}
+                >
+                  <div>{m.text}</div>
+                  {m.actionsTaken && m.actionsTaken.length > 0 && (
+                    <div className="dg-meta-row" style={{ marginTop: 8 }}>
+                      {m.actionsTaken.map((a, i) => (
+                        <span key={i} className="dg-lozenge loz-active">
+                          <IconCheck size={11} />
+                          {a}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {chatBusy && (
+                <div className="dg-msg dg-msg-assistant">
+                  <span style={{ color: '#626f86' }}>Thinking...</span>
+                </div>
+              )}
+            </div>
+
+            <form
+              className="dg-chat-footer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleAskRovoCommand(chatInput);
+              }}
+            >
+              <input
+                className="dg-input"
+                placeholder="Ask about a ticket (KAN-2), audit conflicts, or update SEC-001: ..."
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                disabled={chatBusy}
+              />
+              <button
+                type="submit"
+                className="dg-btn dg-btn-primary"
+                disabled={chatBusy || !chatInput.trim()}
+              >
+                Send
+              </button>
+            </form>
+          </aside>
+        </div>
+      )}
 
       {/* ==================== SLIDE-OVER IMPORT DRAWER ==================== */}
       {drawerOpen && (
