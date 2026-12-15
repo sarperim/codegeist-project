@@ -1,0 +1,13 @@
+{
+  "name": "specguard-demo-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sample subscription API repository for SpecGuard Before/After MCP demo",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

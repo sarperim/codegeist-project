@@ -1,0 +1,12 @@
+---
+description: Enforce SpecGuard MCP ADR & BA Spec guardrails when implementing Jira tickets
+globs: ["**/*"]
+alwaysApply: true
+---
+
+When asked to implement a Jira issue (e.g., PROJ-12):
+1. Call SpecGuard MCP `get-issue-guardrails` for the issue key and fetch the Jira issue via Atlassian MCP.
+2. If `conflicts` contains any unresolved HIGH conflict between ACTIVE ADRs, stop and ask the user to resolve it before writing code.
+3. Fetch every linked Confluence Page ID via Confluence MCP before designing or writing code.
+4. Obey every MUST and MUST NOT rule and ignore DEPRECATED or SUPERSEDED ADRs.
+5. After editing code, call `get-compliance-checklist` and report pass/fail results for every item.
