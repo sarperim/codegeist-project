@@ -196,6 +196,8 @@ permissions:
     - read:page:confluence
     - read:content:confluence
     - read:space:confluence
+    - read:confluence-space.summary
+    - read:confluence-content.all
     - search:confluence
     - write:confluence-content
     - storage:app
