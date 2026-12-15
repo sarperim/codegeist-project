@@ -3,6 +3,7 @@ import {
   buildMcpChecklistResponse,
   buildMcpGuardrailsResponse,
 } from '../actions';
+import { sanitizeDocForStorage } from '../../services/kvsService';
 import type { IssueSpecState } from '../../../shared/types';
 
 function makeState(): IssueSpecState {
@@ -76,5 +77,24 @@ describe('rovo:mcp response builders', () => {
     expect(checklistRes.checklist).toHaveLength(2);
     expect(checklistRes.checklist[0].ruleType).toBe('MUST');
     expect(checklistRes.checklist[1].ruleType).toBe('MUST_NOT');
+  });
+
+  it('sanitizes partial Rovo save-issue-guardrails payloads without spaceKey or verificationChecks', () => {
+    const sanitized = sanitizeDocForStorage({
+      pageId: '3538945',
+      title: 'BA-004: Subscription Cancellation Audit Trail & Grace Period',
+      url: 'https://one-atlas-uazk.atlassian.net/wiki/spaces/oneatlass/pages/3538945/BA-004',
+      docType: 'BA_SPEC',
+      lifecycleStatus: 'ACTIVE',
+      confidence: 99,
+      mustRules: ['Write an audit_events record.'],
+      mustNotRules: ['Log raw PII.'],
+    });
+
+    expect(sanitized.spaceKey).toBe('oneatlass');
+    expect(sanitized.verificationChecks).toEqual([
+      'MUST: Write an audit_events record.',
+      'MUST NOT: Log raw PII.',
+    ]);
   });
 });

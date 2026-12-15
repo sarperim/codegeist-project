@@ -26,21 +26,51 @@ function truncateRule(rule: string): string {
   return `${cleaned.slice(0, MAX_RULE_LENGTH - 3)}...`;
 }
 
-function sanitizeDocForStorage(doc: MatchedDocResult): MatchedDocResult {
+function extractSpaceFromUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  const match = url.match(/\/spaces\/([^/]+)\//i);
+  return match?.[1];
+}
+
+export function sanitizeDocForStorage(
+  doc: Partial<MatchedDocResult> & { pageId: string }
+): MatchedDocResult {
+  const mustRules = Array.isArray(doc.mustRules)
+    ? doc.mustRules.slice(0, MAX_RULES_PER_DOC).map((r) => truncateRule(String(r)))
+    : [];
+  const mustNotRules = Array.isArray(doc.mustNotRules)
+    ? doc.mustNotRules.slice(0, MAX_RULES_PER_DOC).map((r) => truncateRule(String(r)))
+    : [];
+
+  const verificationChecks =
+    Array.isArray(doc.verificationChecks) && doc.verificationChecks.length > 0
+      ? doc.verificationChecks
+          .slice(0, MAX_CHECKS_PER_DOC)
+          .map((c) => truncateRule(String(c)))
+      : [
+          ...mustRules.map((r) => truncateRule(`MUST: ${r}`)),
+          ...mustNotRules.map((r) => truncateRule(`MUST NOT: ${r}`)),
+        ].slice(0, MAX_CHECKS_PER_DOC);
+
+  const numericConfidence = Number(doc.confidence);
+  const confidence = Number.isFinite(numericConfidence)
+    ? Math.max(0, Math.min(100, Math.round(numericConfidence)))
+    : 80;
+
   return {
-    pageId: doc.pageId,
-    title: doc.title.slice(0, 200),
-    spaceKey: doc.spaceKey,
-    url: doc.url,
-    docType: doc.docType,
-    lifecycleStatus: doc.lifecycleStatus,
+    pageId: String(doc.pageId),
+    title: String(doc.title ?? 'Untitled Spec').slice(0, 200),
+    spaceKey: doc.spaceKey || extractSpaceFromUrl(doc.url) || 'CONFLUENCE',
+    url: String(doc.url ?? ''),
+    docType: doc.docType ?? 'ADR',
+    lifecycleStatus: doc.lifecycleStatus ?? 'ACTIVE',
     supersededByRef: doc.supersededByRef,
-    confidence: Math.max(0, Math.min(100, Math.round(doc.confidence))),
-    source: doc.source,
-    rationale: truncateRule(doc.rationale),
-    mustRules: doc.mustRules.slice(0, MAX_RULES_PER_DOC).map(truncateRule),
-    mustNotRules: doc.mustNotRules.slice(0, MAX_RULES_PER_DOC).map(truncateRule),
-    verificationChecks: doc.verificationChecks.slice(0, MAX_CHECKS_PER_DOC).map(truncateRule),
+    confidence,
+    source: doc.source ?? 'AUTO_CQL',
+    rationale: truncateRule(String(doc.rationale ?? 'Audited by SpecGuard.')),
+    mustRules,
+    mustNotRules,
+    verificationChecks,
     pageVersion: doc.pageVersion,
   };
 }
