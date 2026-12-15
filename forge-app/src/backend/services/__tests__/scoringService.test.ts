@@ -84,4 +84,76 @@ describe('scoringService', () => {
     expect(matched[0].pageId).toBe('101');
     expect(matched.some((d) => d.pageId === '102')).toBe(false);
   });
+
+  it('matches all relevant single-domain ADRs on a multi-domain ticket without diluting scores', () => {
+    const issue: JiraIssueData = {
+      issueKey: 'KAN-1',
+      projectKey: 'KAN',
+      summary: 'Add webhook endpoint to process subscription cancellation events',
+      descriptionText:
+        'Implement a handler that receives billing provider subscription cancellation webhook events, updates the subscription record in PostgreSQL, and records the cancellation for finance & compliance reporting. Return appropriate HTTP errors on invalid payloads.',
+      labels: ['webhook', 'subscriptions', 'billing'],
+      components: [],
+    };
+
+    const candidates: ConfluenceCandidate[] = [
+      {
+        pageId: '1',
+        title: 'ADR-001: Legacy Prisma ORM Usage',
+        spaceKey: 'ENG',
+        url: 'https://example.atlassian.net/wiki/1',
+        labels: ['adr', 'deprecated'],
+        plainText: 'Status: Superseded by ADR-002. Early prototypes used Prisma Client for PostgreSQL subscription and billing queries.',
+      },
+      {
+        pageId: '2',
+        title: 'ADR-002: Database Access via Drizzle ORM Repositories',
+        spaceKey: 'ENG',
+        url: 'https://example.atlassian.net/wiki/2',
+        labels: ['adr'],
+        plainText: 'MUST: Route all PostgreSQL reads and writes through Drizzle ORM repository modules for subscription, webhook, and audit table operations.',
+      },
+      {
+        pageId: '3',
+        title: 'ADR-003: Webhook Endpoints Must Enforce HMAC & Idempotency',
+        spaceKey: 'ENG',
+        url: 'https://example.atlassian.net/wiki/3',
+        labels: ['adr'],
+        plainText: 'MUST: Expose incoming billing and subscription webhooks as REST POST endpoints and verify X-Signature-256 HMAC and X-Idempotency-Key.',
+      },
+      {
+        pageId: '4',
+        title: 'BA-004: Subscription Cancellation Audit Trail & Grace Period',
+        spaceKey: 'ENG',
+        url: 'https://example.atlassian.net/wiki/4',
+        labels: ['ba-spec'],
+        plainText: 'Finance and Compliance require an audit_events record on subscription cancellation webhook events.',
+      },
+      {
+        pageId: '5',
+        title: 'ADR-005: API Errors Must Follow RFC 7807 Problem Details',
+        spaceKey: 'ENG',
+        url: 'https://example.atlassian.net/wiki/5',
+        labels: ['adr'],
+        plainText: 'MUST: Return application/problem+json RFC 7807 responses for HTTP errors and invalid payloads.',
+      },
+      {
+        pageId: '6',
+        title: 'ADR-009: Frontend Button Color Tokens',
+        spaceKey: 'ENG',
+        url: 'https://example.atlassian.net/wiki/6',
+        labels: ['adr', 'ui'],
+        plainText: 'Primary buttons MUST use Atlassian Design System brand blue tokens.',
+      },
+    ];
+
+    const matched = scoreCandidates(issue, candidates, 45);
+    const ids = matched.map((d) => d.pageId);
+    expect(ids).toContain('1');
+    expect(ids).toContain('2');
+    expect(ids).toContain('3');
+    expect(ids).toContain('4');
+    expect(ids).toContain('5');
+    expect(ids).not.toContain('6');
+  });
 });
