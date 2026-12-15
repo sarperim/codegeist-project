@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { makeRuleKey } from '../../../shared/rules';
 import { detectConflicts } from '../conflictService';
 import type { ConflictAlert, MatchedDocResult } from '../../../shared/types';
 
@@ -86,5 +87,26 @@ describe('conflictService', () => {
     });
 
     expect(detectConflicts([adr002, adr003])).toHaveLength(0);
+  });
+
+  it('clears a HIGH conflict immediately when the conflicting rule is waived in disabledRules', () => {
+    const restWebhook = makeDoc({
+      pageId: '20',
+      title: 'ADR-003: Webhook Endpoints',
+      mustRules: ['Expose a REST webhook endpoint with HMAC signature validation.'],
+    });
+    const graphqlOnly = makeDoc({
+      pageId: '21',
+      title: 'ADR-006: GraphQL Public API',
+      mustRules: ['Serve all public APIs over GraphQL.'],
+      mustNotRules: ['Expose new REST endpoints on the public gateway.'],
+    });
+
+    expect(detectConflicts([restWebhook, graphqlOnly])).toHaveLength(1);
+
+    const disabledRules = {
+      '21': [makeRuleKey('MUST_NOT', 'Expose new REST endpoints on the public gateway.')],
+    };
+    expect(detectConflicts([restWebhook, graphqlOnly], [], disabledRules)).toHaveLength(0);
   });
 });

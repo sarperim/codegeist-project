@@ -14,6 +14,13 @@ export interface ProjectSettings {
   commentFallback: boolean;
 }
 
+export interface CustomTicketRule {
+  id: string;
+  ruleType: 'MUST' | 'MUST_NOT';
+  text: string;
+  enabled: boolean;
+}
+
 export interface MatchedDocResult {
   pageId: string;
   title: string;
@@ -29,6 +36,7 @@ export interface MatchedDocResult {
   mustNotRules: string[];
   verificationChecks: string[];
   pageVersion?: number;
+  latestPageVersion?: number;
 }
 
 export interface ConflictAlert {
@@ -47,6 +55,8 @@ export interface IssueSpecState {
   conflicts: ConflictAlert[];
   pinnedPageIds: string[];
   removedPageIds: string[];
+  disabledRules?: Record<string, string[]>;
+  customRules?: CustomTicketRule[];
   sourceHash: string;
   managedCommentId?: string;
   syncedTarget: SyncedTarget;
@@ -85,6 +95,23 @@ export interface McpGuardrailsResponse {
     confidence: number;
     mustRules: string[];
     mustNotRules: string[];
+  }>;
+  customRules: Array<{
+    id: string;
+    ruleType: 'MUST' | 'MUST_NOT';
+    text: string;
+  }>;
+  waivedRules: Array<{
+    pageId: string;
+    docTitle: string;
+    ruleType: 'MUST' | 'MUST_NOT';
+    text: string;
+  }>;
+  staleSpecs: Array<{
+    pageId: string;
+    title: string;
+    linkedVersion: number;
+    latestVersion: number;
   }>;
   warnings: Array<{
     pageId: string;
@@ -127,6 +154,7 @@ export interface McpChecklistResponse {
 export interface PanelStateResponse {
   state: IssueSpecState;
   settings: ProjectSettings;
+  agentContextPreview: string;
 }
 
 export interface SearchDocsResponse {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatAgentContextMarkdown, markdownToAdf } from '../formatting';
+import { makeRuleKey } from '../rules';
 import type { IssueSpecState } from '../types';
 
 function buildBaseState(): IssueSpecState {
@@ -82,6 +83,43 @@ describe('formatAgentContextMarkdown', () => {
     expect(md).toContain('No active ADR or BA specifications currently linked');
     expect(md).toContain('No unresolved conflicts or deprecated specifications detected');
     expect(md).toContain('Confirmed no active SpecGuard constraints apply');
+  });
+
+  it('renders waived exceptions, custom ticket rules, and stale version warnings', () => {
+    const state = buildBaseState();
+    state.docs[0].pageVersion = 1;
+    state.docs[0].latestPageVersion = 3;
+    state.disabledRules = {
+      '12345678': [
+        makeRuleKey(
+          'MUST',
+          'Use Drizzle ORM repositories in src/db/repositories/ for all SQL queries.'
+        ),
+      ],
+    };
+    state.customRules = [
+      {
+        id: 'c1',
+        ruleType: 'MUST_NOT',
+        text: 'Modify legacy billing_v1 table.',
+        enabled: true,
+      },
+      {
+        id: 'c2',
+        ruleType: 'MUST',
+        text: 'Disabled custom rule should not appear.',
+        enabled: false,
+      },
+    ];
+
+    const md = formatAgentContextMarkdown(state);
+    expect(md).toContain('## Ticket-Specific Custom Guardrails');
+    expect(md).toContain('**MUST NOT:** Modify legacy billing_v1 table.');
+    expect(md).not.toContain('Disabled custom rule should not appear.');
+    expect(md).toContain('### Waived Rules (Ticket Exceptions)');
+    expect(md).toContain('*Waived (ADR-002: Database Access via Drizzle ORM):*');
+    expect(md).toContain('[STALE SPEC]');
+    expect(md).toContain('`v1` -> `v3`');
   });
 });
 

@@ -138,6 +138,27 @@ export async function saveIssueState(
   issueKey: string,
   state: IssueSpecState
 ): Promise<IssueSpecState> {
+  const sanitizedDisabledRules: Record<string, string[]> = {};
+  if (state.disabledRules) {
+    for (const [pageId, keys] of Object.entries(state.disabledRules)) {
+      if (Array.isArray(keys) && keys.length > 0) {
+        sanitizedDisabledRules[pageId] = Array.from(new Set(keys.map(String)));
+      }
+    }
+  }
+
+  const sanitizedCustomRules = Array.isArray(state.customRules)
+    ? state.customRules
+        .slice(0, 15)
+        .filter((r) => r && r.id && r.text)
+        .map((r) => ({
+          id: String(r.id),
+          ruleType: r.ruleType === 'MUST_NOT' ? ('MUST_NOT' as const) : ('MUST' as const),
+          text: truncateRule(String(r.text)),
+          enabled: Boolean(r.enabled),
+        }))
+    : [];
+
   const sanitized: IssueSpecState = {
     ...state,
     issueKey: issueKey.toUpperCase(),
@@ -145,6 +166,12 @@ export async function saveIssueState(
     docs: state.docs.map(sanitizeDocForStorage),
     pinnedPageIds: Array.from(new Set(state.pinnedPageIds)),
     removedPageIds: Array.from(new Set(state.removedPageIds)),
+    disabledRules:
+      Object.keys(sanitizedDisabledRules).length > 0
+        ? sanitizedDisabledRules
+        : undefined,
+    customRules:
+      sanitizedCustomRules.length > 0 ? sanitizedCustomRules : undefined,
   };
   await kvs.set(issueStateKey(issueKey), sanitized);
   return sanitized;

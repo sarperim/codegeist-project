@@ -1,4 +1,5 @@
 import { MANAGED_COMMENT_HTML_MARKER } from './constants';
+import { getEffectiveDocRules } from './rules';
 import type { IssueSpecState, MatchedDocResult } from './types';
 
 export interface AdfNode {
@@ -15,18 +16,23 @@ export interface AdfDocument {
   content: AdfNode[];
 }
 
-function formatSpecEntry(doc: MatchedDocResult, index: number): string[] {
+function formatSpecEntry(
+  doc: MatchedDocResult,
+  index: number,
+  disabledRules?: Record<string, string[]>
+): string[] {
+  const effective = getEffectiveDocRules(doc, disabledRules);
   const lines: string[] = [
     `${index + 1}. **[${doc.title}]** | Type: \`${doc.docType}\` | Status: \`${doc.lifecycleStatus}\` | Confidence: \`${doc.confidence}%\` | Confluence Page ID: \`${doc.pageId}\``,
   ];
 
-  for (const rule of doc.mustRules) {
+  for (const rule of effective.activeMust) {
     lines.push(`   - **MUST:** ${rule}`);
   }
-  for (const rule of doc.mustNotRules) {
+  for (const rule of effective.activeMustNot) {
     lines.push(`   - **MUST NOT:** ${rule}`);
   }
-  if (doc.mustRules.length === 0 && doc.mustNotRules.length === 0 && doc.rationale) {
+  if (effective.activeMust.length === 0 && effective.activeMustNot.length === 0 && doc.rationale) {
     lines.push(`   - **Context:** ${doc.rationale}`);
   }
 
@@ -43,6 +49,21 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
   const deprecatedDocs = state.docs.filter(
     (d) => d.lifecycleStatus === 'DEPRECATED' || d.lifecycleStatus === 'SUPERSEDED'
   );
+  const staleDocs = state.docs.filter(
+    (d) => d.latestPageVersion && d.pageVersion && d.latestPageVersion > d.pageVersion
+  );
+  const enabledCustomRules = (state.customRules ?? []).filter((r) => r.enabled);
+
+  const waivedEntries: Array<{ title: string; ruleType: 'MUST' | 'MUST_NOT'; text: string }> = [];
+  for (const doc of activeDocs) {
+    const eff = getEffectiveDocRules(doc, state.disabledRules);
+    for (const r of eff.waivedMust) {
+      waivedEntries.push({ title: doc.title, ruleType: 'MUST', text: r });
+    }
+    for (const r of eff.waivedMustNot) {
+      waivedEntries.push({ title: doc.title, ruleType: 'MUST_NOT', text: r });
+    }
+  }
 
   const lines: string[] = [
     MANAGED_COMMENT_HTML_MARKER,
@@ -56,13 +77,29 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
     lines.push('- *(No active ADR or BA specifications currently linked to this issue.)*');
   } else {
     activeDocs.forEach((doc, idx) => {
-      lines.push(...formatSpecEntry(doc, idx));
+      lines.push(...formatSpecEntry(doc, idx, state.disabledRules));
     });
+  }
+
+  if (enabledCustomRules.length > 0) {
+    lines.push('', '## Ticket-Specific Custom Guardrails');
+    for (const rule of enabledCustomRules) {
+      const label = rule.ruleType === 'MUST' ? 'MUST' : 'MUST NOT';
+      lines.push(`- **${label}:** ${rule.text}`);
+    }
+  }
+
+  if (waivedEntries.length > 0) {
+    lines.push('', '### Waived Rules (Ticket Exceptions)');
+    for (const entry of waivedEntries) {
+      const label = entry.ruleType === 'MUST' ? 'MUST' : 'MUST NOT';
+      lines.push(`- *Waived (${entry.title}):* ${label} ${entry.text}`);
+    }
   }
 
   lines.push('', '## Warnings & Conflicts');
 
-  if (deprecatedDocs.length === 0 && state.conflicts.length === 0) {
+  if (deprecatedDocs.length === 0 && state.conflicts.length === 0 && staleDocs.length === 0) {
     lines.push('- *(No unresolved conflicts or deprecated specifications detected.)*');
   } else {
     for (const doc of deprecatedDocs) {
@@ -71,6 +108,11 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
         : '';
       lines.push(
         `- **[${doc.lifecycleStatus}]** \`${doc.title}\` (Page ID: \`${doc.pageId}\`) is **${doc.lifecycleStatus}**${replacement}. Do not follow outdated rules from this document.`
+      );
+    }
+    for (const doc of staleDocs) {
+      lines.push(
+        `- **[STALE SPEC]** \`${doc.title}\` (Page ID: \`${doc.pageId}\`) was updated in Confluence (\`v${doc.pageVersion}\` -> \`v${doc.latestPageVersion}\`). Re-scan before coding.`
       );
     }
     for (const conflict of state.conflicts) {
@@ -88,11 +130,19 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
 
   const seenChecks = new Set<string>();
   for (const doc of activeDocs) {
-    for (const check of doc.verificationChecks) {
+    const eff = getEffectiveDocRules(doc, state.disabledRules);
+    for (const check of eff.activeChecks) {
       if (!seenChecks.has(check)) {
         seenChecks.add(check);
         lines.push(`- [ ] ${check}`);
       }
+    }
+  }
+  for (const rule of enabledCustomRules) {
+    const check = `${rule.ruleType === 'MUST' ? 'MUST' : 'MUST NOT'}: ${rule.text}`;
+    if (!seenChecks.has(check)) {
+      seenChecks.add(check);
+      lines.push(`- [ ] ${check}`);
     }
   }
 

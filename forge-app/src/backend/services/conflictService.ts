@@ -1,3 +1,4 @@
+import { getEffectiveDocRules } from '../../shared/rules';
 import type { ConflictAlert, MatchedDocResult } from '../../shared/types';
 
 const POLARITY_TERMS = [
@@ -39,7 +40,8 @@ function extractTerms(rules: string[]): Set<string> {
  */
 export function detectConflicts(
   docs: MatchedDocResult[],
-  existingRovoConflicts: ConflictAlert[] = []
+  existingRovoConflicts: ConflictAlert[] = [],
+  disabledRules?: Record<string, string[]>
 ): ConflictAlert[] {
   const alerts: ConflictAlert[] = [];
   const seenIds = new Set<string>();
@@ -71,10 +73,13 @@ export function detectConflicts(
       const docA = activeDocs[i];
       const docB = activeDocs[j];
 
-      const aMust = extractTerms(docA.mustRules);
-      const aMustNot = extractTerms(docA.mustNotRules);
-      const bMust = extractTerms(docB.mustRules);
-      const bMustNot = extractTerms(docB.mustNotRules);
+      const effA = getEffectiveDocRules(docA, disabledRules);
+      const effB = getEffectiveDocRules(docB, disabledRules);
+
+      const aMust = extractTerms(effA.activeMust);
+      const aMustNot = extractTerms(effA.activeMustNot);
+      const bMust = extractTerms(effB.activeMust);
+      const bMustNot = extractTerms(effB.activeMustNot);
 
       const clashes: string[] = [];
       for (const term of aMust) {

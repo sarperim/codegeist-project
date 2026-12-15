@@ -1,11 +1,18 @@
+import { randomUUID } from 'node:crypto';
+import { makeRuleKey } from '../../shared/rules';
 import type {
   ConflictAlert,
+  CustomTicketRule,
   IssueSpecState,
   MatchedDocResult,
   ProjectSettings,
 } from '../../shared/types';
 import { detectConflicts } from './conflictService';
-import { getPageById, searchCandidatePages } from './confluenceService';
+import {
+  getLatestPageVersions,
+  getPageById,
+  searchCandidatePages,
+} from './confluenceService';
 import { getIssue } from './jiraApiService';
 import { syncIssueToJira } from './jiraSyncService';
 import {
@@ -44,7 +51,11 @@ export async function scanIssue(
   const mergedDocs = mergeIssueDocs(scoredDocs, existing, {
     preserveRovo: options?.preserveRovo ?? true,
   });
-  const conflicts = detectConflicts(mergedDocs, existing?.conflicts);
+  const conflicts = detectConflicts(
+    mergedDocs,
+    existing?.conflicts,
+    existing?.disabledRules
+  );
 
   let nextState: IssueSpecState = {
     issueKey: issue.issueKey,
@@ -53,6 +64,8 @@ export async function scanIssue(
     conflicts,
     pinnedPageIds: existing?.pinnedPageIds ?? [],
     removedPageIds: existing?.removedPageIds ?? [],
+    disabledRules: existing?.disabledRules,
+    customRules: existing?.customRules,
     sourceHash,
     managedCommentId: existing?.managedCommentId,
     syncedTarget: existing?.syncedTarget ?? 'NONE',
@@ -86,7 +99,11 @@ export async function removeIssueDoc(
   );
   const pinnedPageIds = (existing?.pinnedPageIds ?? []).filter((id) => id !== pageId);
   const docs = (existing?.docs ?? []).filter((d) => d.pageId !== pageId);
-  const conflicts = detectConflicts(docs, existing?.conflicts);
+  const conflicts = detectConflicts(
+    docs,
+    existing?.conflicts,
+    existing?.disabledRules
+  );
 
   let nextState: IssueSpecState = {
     issueKey: issueKey.toUpperCase(),
@@ -95,6 +112,8 @@ export async function removeIssueDoc(
     conflicts,
     pinnedPageIds,
     removedPageIds,
+    disabledRules: existing?.disabledRules,
+    customRules: existing?.customRules,
     sourceHash: existing?.sourceHash ?? '',
     managedCommentId: existing?.managedCommentId,
     syncedTarget: existing?.syncedTarget ?? 'NONE',
@@ -132,7 +151,11 @@ export async function pinIssueDoc(
 
   const filteredExisting = (existing?.docs ?? []).filter((d) => d.pageId !== pageId);
   const docs = [pinnedDoc, ...filteredExisting];
-  const conflicts = detectConflicts(docs, existing?.conflicts);
+  const conflicts = detectConflicts(
+    docs,
+    existing?.conflicts,
+    existing?.disabledRules
+  );
 
   let nextState: IssueSpecState = {
     issueKey: issueKey.toUpperCase(),
@@ -141,6 +164,8 @@ export async function pinIssueDoc(
     conflicts,
     pinnedPageIds,
     removedPageIds,
+    disabledRules: existing?.disabledRules,
+    customRules: existing?.customRules,
     sourceHash: existing?.sourceHash ?? '',
     managedCommentId: existing?.managedCommentId,
     syncedTarget: existing?.syncedTarget ?? 'NONE',
@@ -213,7 +238,11 @@ export async function applyRovoAudit(
     };
   });
 
-  const conflicts = detectConflicts(mergedDocs, normalizedRovoConflicts);
+  const conflicts = detectConflicts(
+    mergedDocs,
+    normalizedRovoConflicts,
+    existing?.disabledRules
+  );
 
   let nextState: IssueSpecState = {
     issueKey: issue.issueKey,
@@ -222,6 +251,8 @@ export async function applyRovoAudit(
     conflicts,
     pinnedPageIds: existing?.pinnedPageIds ?? [],
     removedPageIds: existing?.removedPageIds ?? [],
+    disabledRules: existing?.disabledRules,
+    customRules: existing?.customRules,
     sourceHash: computeSourceHash(issue),
     managedCommentId: existing?.managedCommentId,
     syncedTarget: existing?.syncedTarget ?? 'NONE',
@@ -231,4 +262,194 @@ export async function applyRovoAudit(
 
   nextState = await syncIssueToJira(nextState, settings);
   return saveIssueState(issue.issueKey, nextState);
+}
+
+export async function enrichStaleVersions(
+  state: IssueSpecState
+): Promise<IssueSpecState> {
+  if (state.docs.length === 0) {
+    return state;
+  }
+  try {
+    const versions = await getLatestPageVersions(state.docs.map((d) => d.pageId));
+    return {
+      ...state,
+      docs: state.docs.map((doc) => ({
+        ...doc,
+        latestPageVersion: versions[doc.pageId] ?? doc.latestPageVersion,
+      })),
+    };
+  } catch (err) {
+    console.warn('Stale version check warning:', err);
+    return state;
+  }
+}
+
+export async function toggleIssueRule(
+  issueKey: string,
+  projectKeyHint: string | undefined,
+  pageId: string,
+  ruleType: 'MUST' | 'MUST_NOT',
+  ruleText: string,
+  enabled: boolean
+): Promise<IssueSpecState> {
+  const existing = await getIssueState(issueKey);
+  if (!existing) {
+    throw new Error(`No SpecGuard state found for ${issueKey}.`);
+  }
+  const projectKey = (projectKeyHint ?? existing.projectKey).toUpperCase();
+  const settings = await getProjectSettings(projectKey);
+
+  const key = makeRuleKey(ruleType, ruleText);
+  const nextDisabled: Record<string, string[]> = { ...(existing.disabledRules ?? {}) };
+  const currentForPage = new Set(nextDisabled[pageId] ?? []);
+  if (enabled) {
+    currentForPage.delete(key);
+  } else {
+    currentForPage.add(key);
+  }
+  if (currentForPage.size > 0) {
+    nextDisabled[pageId] = Array.from(currentForPage);
+  } else {
+    delete nextDisabled[pageId];
+  }
+
+  const conflicts = detectConflicts(
+    existing.docs,
+    existing.conflicts,
+    nextDisabled
+  );
+
+  let nextState: IssueSpecState = {
+    ...existing,
+    disabledRules: Object.keys(nextDisabled).length > 0 ? nextDisabled : undefined,
+    conflicts,
+  };
+  nextState = await syncIssueToJira(nextState, settings);
+  return saveIssueState(issueKey, nextState);
+}
+
+export async function dismissOutdatedDocs(
+  issueKey: string,
+  projectKeyHint: string | undefined
+): Promise<IssueSpecState> {
+  const existing = await getIssueState(issueKey);
+  if (!existing) {
+    throw new Error(`No SpecGuard state found for ${issueKey}.`);
+  }
+  const projectKey = (projectKeyHint ?? existing.projectKey).toUpperCase();
+  const settings = await getProjectSettings(projectKey);
+
+  const outdatedIds = new Set(
+    existing.docs
+      .filter(
+        (d) =>
+          d.lifecycleStatus === 'DEPRECATED' || d.lifecycleStatus === 'SUPERSEDED'
+      )
+      .map((d) => d.pageId)
+  );
+
+  const removedPageIds = Array.from(
+    new Set([...existing.removedPageIds, ...outdatedIds])
+  );
+  const pinnedPageIds = existing.pinnedPageIds.filter((id) => !outdatedIds.has(id));
+  const docs = existing.docs.filter((d) => !outdatedIds.has(d.pageId));
+  const conflicts = detectConflicts(docs, existing.conflicts, existing.disabledRules);
+
+  let nextState: IssueSpecState = {
+    ...existing,
+    docs,
+    conflicts,
+    pinnedPageIds,
+    removedPageIds,
+  };
+  nextState = await syncIssueToJira(nextState, settings);
+  return saveIssueState(issueKey, nextState);
+}
+
+export async function addCustomIssueRule(
+  issueKey: string,
+  projectKeyHint: string | undefined,
+  ruleType: 'MUST' | 'MUST_NOT',
+  text: string
+): Promise<IssueSpecState> {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    throw new Error('Rule text is required.');
+  }
+  const existing = await getIssueState(issueKey);
+  const projectKey = (projectKeyHint ?? existing?.projectKey ?? issueKey.split('-')[0]).toUpperCase();
+  const settings = await getProjectSettings(projectKey);
+
+  const newRule: CustomTicketRule = {
+    id: randomUUID().slice(0, 8),
+    ruleType,
+    text: trimmed,
+    enabled: true,
+  };
+
+  let nextState: IssueSpecState = {
+    issueKey: issueKey.toUpperCase(),
+    projectKey,
+    docs: existing?.docs ?? [],
+    conflicts: existing?.conflicts ?? [],
+    pinnedPageIds: existing?.pinnedPageIds ?? [],
+    removedPageIds: existing?.removedPageIds ?? [],
+    disabledRules: existing?.disabledRules,
+    customRules: [...(existing?.customRules ?? []), newRule],
+    sourceHash: existing?.sourceHash ?? '',
+    managedCommentId: existing?.managedCommentId,
+    syncedTarget: existing?.syncedTarget ?? 'NONE',
+    auditLevel: existing?.auditLevel ?? 'AUTO_CQL',
+    lastSyncedAt: existing?.lastSyncedAt,
+  };
+  nextState = await syncIssueToJira(nextState, settings);
+  return saveIssueState(issueKey, nextState);
+}
+
+export async function toggleCustomIssueRule(
+  issueKey: string,
+  projectKeyHint: string | undefined,
+  ruleId: string,
+  enabled: boolean
+): Promise<IssueSpecState> {
+  const existing = await getIssueState(issueKey);
+  if (!existing) {
+    throw new Error(`No SpecGuard state found for ${issueKey}.`);
+  }
+  const projectKey = (projectKeyHint ?? existing.projectKey).toUpperCase();
+  const settings = await getProjectSettings(projectKey);
+
+  const customRules = (existing.customRules ?? []).map((r) =>
+    r.id === ruleId ? { ...r, enabled } : r
+  );
+
+  let nextState: IssueSpecState = {
+    ...existing,
+    customRules,
+  };
+  nextState = await syncIssueToJira(nextState, settings);
+  return saveIssueState(issueKey, nextState);
+}
+
+export async function deleteCustomIssueRule(
+  issueKey: string,
+  projectKeyHint: string | undefined,
+  ruleId: string
+): Promise<IssueSpecState> {
+  const existing = await getIssueState(issueKey);
+  if (!existing) {
+    throw new Error(`No SpecGuard state found for ${issueKey}.`);
+  }
+  const projectKey = (projectKeyHint ?? existing.projectKey).toUpperCase();
+  const settings = await getProjectSettings(projectKey);
+
+  const customRules = (existing.customRules ?? []).filter((r) => r.id !== ruleId);
+
+  let nextState: IssueSpecState = {
+    ...existing,
+    customRules,
+  };
+  nextState = await syncIssueToJira(nextState, settings);
+  return saveIssueState(issueKey, nextState);
 }

@@ -215,6 +215,39 @@ export async function getPageById(
   };
 }
 
+export async function getLatestPageVersions(
+  pageIds: string[]
+): Promise<Record<string, number>> {
+  const uniqueIds = Array.from(new Set(pageIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return {};
+  }
+
+  const client = api.asApp();
+  const settled = await Promise.allSettled(
+    uniqueIds.map(async (pageId) => {
+      const res = await client.requestConfluence(
+        route`/wiki/api/v2/pages/${pageId}`
+      );
+      if (!res.ok) {
+        return null;
+      }
+      const data = (await res.json()) as { version?: { number?: number } };
+      return typeof data.version?.number === 'number'
+        ? { pageId, version: data.version.number }
+        : null;
+    })
+  );
+
+  const versions: Record<string, number> = {};
+  for (const item of settled) {
+    if (item.status === 'fulfilled' && item.value) {
+      versions[item.value.pageId] = item.value.version;
+    }
+  }
+  return versions;
+}
+
 export async function listSpaces(
   _useUserContext = false
 ): Promise<Array<{ key: string; name: string }>> {

@@ -4,6 +4,7 @@ import {
   buildMcpGuardrailsResponse,
 } from '../actions';
 import { sanitizeDocForStorage } from '../../services/kvsService';
+import { makeRuleKey } from '../../../shared/rules';
 import type { IssueSpecState } from '../../../shared/types';
 
 function makeState(): IssueSpecState {
@@ -96,5 +97,29 @@ describe('rovo:mcp response builders', () => {
       'MUST: Write an audit_events record.',
       'MUST NOT: Log raw PII.',
     ]);
+  });
+
+  it('excludes waived rules, includes custom rules, and reports stale specs in MCP responses', () => {
+    const state = makeState();
+    state.docs[0].pageVersion = 2;
+    state.docs[0].latestPageVersion = 4;
+    state.disabledRules = {
+      '1001': [makeRuleKey('MUST_NOT', 'Import Prisma Client')],
+    };
+    state.customRules = [
+      { id: 'c1', ruleType: 'MUST', text: 'Require correlationId header', enabled: true },
+    ];
+
+    const guardrails = buildMcpGuardrailsResponse(state);
+    expect(guardrails.activeSpecs[0].mustNotRules).toEqual([]);
+    expect(guardrails.waivedRules).toHaveLength(1);
+    expect(guardrails.customRules).toHaveLength(1);
+    expect(guardrails.staleSpecs).toEqual([
+      { pageId: '1001', title: 'ADR-002: Drizzle ORM', linkedVersion: 2, latestVersion: 4 },
+    ]);
+
+    const checklist = buildMcpChecklistResponse(state);
+    expect(checklist.checklist.some((c) => c.requirement === 'Import Prisma Client')).toBe(false);
+    expect(checklist.checklist.some((c) => c.requirement === 'Require correlationId header')).toBe(true);
   });
 });
