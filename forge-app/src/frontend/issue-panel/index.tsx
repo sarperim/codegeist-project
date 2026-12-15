@@ -139,7 +139,13 @@ const IssuePanelApp: React.FC = () => {
               </Lozenge>
             )}
             {state && state.syncedTarget !== 'NONE' && (
-              <Lozenge appearance="success">{`MCP Synced: ${state.syncedTarget}`}</Lozenge>
+              <Lozenge appearance="success">
+                {state.syncedTarget === 'CUSTOM_FIELD'
+                  ? 'Synced: Field'
+                  : state.syncedTarget === 'MANAGED_COMMENT'
+                    ? 'Synced: Comment'
+                    : 'Synced: Links'}
+              </Lozenge>
             )}
           </Inline>
 
