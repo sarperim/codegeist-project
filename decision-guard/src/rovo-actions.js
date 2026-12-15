@@ -54,17 +54,30 @@ export async function getTicketContextAction(payload) {
 }
 
 export async function searchDecisionsAction(payload) {
-  const results = await searchDecisions(payload?.query || '', payload?.category || 'ALL');
+  const query = payload?.query || '';
+  const category = payload?.category || 'ALL';
+  console.log('[DecisionGuard Rovo] searchDecisionsAction:', { query, category });
+
+  const allDecisions = await getDecisions();
+  const matched = await searchDecisions(query, category);
+
+  // If keyword filter returned 0 matches (e.g., Turkish/English synonym mismatch like "galeri" vs "dealer"),
+  // return all decisions so Rovo's LLM can match semantically without ever missing a governing rule!
+  const finalResults = matched.length > 0 ? matched : allDecisions;
+
   await logAuditEvent({
     source: 'MCP / Rovo',
     tool: 'search-decisions',
     status: 'SYNCED',
-    decisionIds: results.slice(0, 5).map((d) => d.id),
-    summary: `Searched decisions for "${payload?.query || 'all'}" (${results.length} matches).`
+    decisionIds: finalResults.slice(0, 6).map((d) => d.id),
+    summary: `Searched decisions for "${query || 'all'}" (${matched.length} direct, ${finalResults.length} returned to agent).`
   });
+
   return {
-    count: results.length,
-    decisions: results
+    count: finalResults.length,
+    directMatches: matched.length,
+    fallbackAllReturned: matched.length === 0 && allDecisions.length > 0,
+    decisions: finalResults
   };
 }
 
