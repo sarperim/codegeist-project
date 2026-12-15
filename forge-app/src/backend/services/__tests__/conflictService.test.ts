@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { detectConflicts } from '../conflictService';
+import type { ConflictAlert, MatchedDocResult } from '../../../shared/types';
+
+function makeDoc(overrides: Partial<MatchedDocResult>): MatchedDocResult {
+  return {
+    pageId: '1',
+    title: 'Sample ADR',
+    spaceKey: 'ENG',
+    url: 'https://example.atlassian.net/wiki/1',
+    docType: 'ADR',
+    lifecycleStatus: 'ACTIVE',
+    confidence: 90,
+    source: 'AUTO_CQL',
+    rationale: 'Test rationale',
+    mustRules: [],
+    mustNotRules: [],
+    verificationChecks: [],
+    ...overrides,
+  };
+}
+
+describe('conflictService', () => {
+  it('flags deprecated/superseded documents with MEDIUM warning', () => {
+    const deprecated = makeDoc({
+      pageId: '10',
+      title: 'ADR-001: Prisma ORM',
+      lifecycleStatus: 'SUPERSEDED',
+      supersededByRef: 'ADR-002',
+    });
+
+    const alerts = detectConflicts([deprecated]);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].severity).toBe('MEDIUM');
+    expect(alerts[0].recommendation).toContain('ADR-002');
+  });
+
+  it('detects HIGH conflict when two active docs have opposing MUST vs MUST NOT polarity', () => {
+    const restWebhook = makeDoc({
+      pageId: '20',
+      title: 'ADR-003: Webhook Endpoints',
+      mustRules: ['Expose a REST webhook endpoint with HMAC signature validation.'],
+    });
+    const graphqlOnly = makeDoc({
+      pageId: '21',
+      title: 'ADR-006: GraphQL Public API',
+      mustRules: ['Serve all public APIs over GraphQL.'],
+      mustNotRules: ['Expose new REST endpoints on the public gateway.'],
+    });
+
+    const alerts = detectConflicts([restWebhook, graphqlOnly]);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].severity).toBe('HIGH');
+    expect(alerts[0].detectedBy).toBe('HEURISTIC');
+    expect(alerts[0].summary).toContain('rest');
+  });
+
+  it('preserves valid Rovo conflicts only while referenced pages remain linked', () => {
+    const docA = makeDoc({ pageId: '30', title: 'ADR-A' });
+    const docB = makeDoc({ pageId: '31', title: 'ADR-B' });
+    const rovoAlert: ConflictAlert = {
+      id: 'rovo:30:31',
+      severity: 'HIGH',
+      pageIds: ['30', '31'],
+      summary: 'Subtle semantic conflict',
+      recommendation: 'Ask architect',
+      detectedBy: 'ROVO',
+    };
+
+    expect(detectConflicts([docA, docB], [rovoAlert])).toHaveLength(1);
+    expect(detectConflicts([docA], [rovoAlert])).toHaveLength(0);
+  });
+});
