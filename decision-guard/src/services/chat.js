@@ -9,13 +9,14 @@ import {
   publishAllDecisionsToConfluence,
   syncAllBoardTickets
 } from './decisions';
+import { solveFormalConstraints } from '../engine/graph-solver';
 import { isAiEnabled } from './ai';
 import api from '@forge/api';
 
 function isTurkishText(text) {
   const s = (text || '').toLowerCase();
   if (/[çğıöşü]/.test(s)) return true;
-  return /\b(merhaba|selam|nasıl|nedir|neler|tara|çelişki|güncelle|ekle|değiştir|senkron|karar|kart|kural|bak|söyle|yardım|olmalı|olsun|yap|var mı|hangi|neden)\b/.test(
+  return /\b(merhaba|selam|nasil|nedir|neler|tara|celiski|guncelle|ekle|eklemek|eklmek|istiyorum|degistir|senkron|karar|kart|kural|bak|soyle|yardim|olmali|olsun|yap|yapmak|kullan|kullanmak|var mi|hangi|neden|bunu|sunu|tamam|evet|hayir)\b/.test(
     s
   );
 }
@@ -271,6 +272,18 @@ export async function handleArchitectChat({ message, history = [], selectedDecis
         ? `Panodaki ${issueOverview.length} kart arasında dikkat etmemiz gereken ${conflicting.length} çelişkili kart yakaladım (uyumluluk: %${dashboard.complianceScore}):\n\n${list}\n\nHangisinin detayına bakmak istersen sadece kart kodunu yazman yeterli.`
         : `I found ${conflicting.length} conflicting ticket(s) out of ${issueOverview.length} (${dashboard.complianceScore}% compliance):\n\n${list}\n\nJust reply with any ticket key to inspect it closely.`,
       actionsTaken
+    };
+  }
+
+  // Formal UNSAT Check directly on the user's message (catches "local storage eklemek istiyorum" etc. immediately!)
+  const formalCheck = solveFormalConstraints(text, decisions);
+  if (!formalCheck.satisfiable && formalCheck.unsatProofs.length > 0) {
+    const p = formalCheck.unsatProofs[0];
+    return {
+      reply: tr
+        ? `Dur bir saniye — bu istediğin **${p.decisionId}** (${p.decisionTitle}) kararıyla doğrudan çelişiyor!\n\n• Formal İspat: \`${p.proof}\`\n• Bunun yerine yapmamız gereken: ${p.requiredFix}\n\nEğer bu kuralı gerçekten değiştirmek istiyorsan bana "${p.decisionId} güncelle: ..." şeklinde yazabilir veya karar kartından **Supersede** ile yeni bir karara geçebilirsin.`
+        : `Hold on — that directly contradicts **${p.decisionId}** (${p.decisionTitle})!\n\n• Formal Proof: \`${p.proof}\`\n• Required approach: ${p.requiredFix}\n\nIf you intentionally want to evolve this rule, tell me "Update ${p.decisionId}: ..." or use Supersede in the Decision detail panel.`,
+      actionsTaken: [`Formal UNSAT Check: Blocked by ${p.decisionId}`]
     };
   }
 

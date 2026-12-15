@@ -706,10 +706,11 @@ export async function fetchRecentJiraIssues(maxResults = 25) {
     const res = await api
       .asApp()
       .requestJira(
-        route`/rest/api/3/search/jql?jql=${'ORDER BY updated DESC'}&maxResults=${maxResults}&fields=summary,description,labels,issuetype,status`,
+        route`/rest/api/3/search/jql?jql=${'created >= -365d ORDER BY updated DESC'}&maxResults=${maxResults}&fields=summary,description,labels,issuetype,status`,
         { headers: { Accept: 'application/json' } }
       );
     if (!res.ok) {
+      console.error('[DecisionGuard] Jira search/jql failed:', res.status, await res.text());
       return [];
     }
     const data = await res.json();
