@@ -12,14 +12,25 @@ import {
 import { isAiEnabled } from './ai';
 import api from '@forge/api';
 
+function isTurkishText(text) {
+  const s = (text || '').toLowerCase();
+  if (/[çğıöşü]/.test(s)) return true;
+  return /\b(merhaba|selam|nasıl|nedir|neler|tara|çelişki|güncelle|ekle|değiştir|senkron|karar|kart|kural|bak|söyle|yardım|olmalı|olsun|yap|var mı|hangi|neden)\b/.test(
+    s
+  );
+}
+
 async function callGeminiChat(message, history, decisions, issueOverview) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
 
-  const systemContext = `You are DecisionGuard Architect, an AI Staff Architect & Business Analyst embedded inside Jira.
-Respond concisely in the same language the user writes in (Turkish or English).
+  const systemContext = `You are DecisionGuard Architect — a friendly, sharp Senior Staff Architect working right alongside the user inside Jira.
+Personality & Style:
+- Talk like a real, helpful human teammate — warm, natural, conversational, and direct. Never sound like a robotic CLI or dump rigid templates.
+- Match the user's exact language 100% (if they write in Turkish, reply purely in natural Turkish; if English, purely in natural English — never mix languages).
+- Keep answers concise, clear, and actionable. Explain *why* a rule matters in plain language.
 
-CURRENT DECISIONS:
+CURRENT DECISIONS IN HUB:
 ${JSON.stringify(
   decisions.map((d) => ({
     id: d.id,
@@ -42,10 +53,10 @@ ${JSON.stringify(
   }))
 )}
 
-If the user asks to MODIFY an existing decision, include a JSON action block inside your JSON response.
+If the user asks to modify or create a decision, include an "action" object so the system applies it automatically.
 Return strictly valid JSON:
 {
-  "reply": "your helpful concise response",
+  "reply": "your natural human-like response in the user's language",
   "action": null | {
     "type": "update_decision" | "create_decision",
     "decisionId": "SEC-001 (for update_decision)",
@@ -61,7 +72,7 @@ Return strictly valid JSON:
 
   const contents = [
     { role: 'user', parts: [{ text: systemContext }] },
-    ...(history || []).slice(-6).map((m) => ({
+    ...(history || []).slice(-8).map((m) => ({
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: m.text }]
     })),
@@ -76,7 +87,7 @@ Return strictly valid JSON:
       body: JSON.stringify({
         contents,
         generationConfig: {
-          temperature: 0.2,
+          temperature: 0.45,
           responseMimeType: 'application/json'
         }
       })
@@ -94,8 +105,13 @@ Return strictly valid JSON:
 
 export async function handleArchitectChat({ message, history = [], selectedDecisionId = null }) {
   const text = (message || '').trim();
+  const tr = isTurkishText(text);
+
   if (!text) {
-    return { reply: 'Please enter a message.', actionsTaken: [] };
+    return {
+      reply: tr ? 'Nasıl yardımcı olabilirim?' : 'How can I help you today?',
+      actionsTaken: []
+    };
   }
 
   const [decisions, dashboard] = await Promise.all([
@@ -105,18 +121,18 @@ export async function handleArchitectChat({ message, history = [], selectedDecis
   const issueOverview = dashboard?.issueOverview || [];
   const actionsTaken = [];
 
-  // 1. Try Gemini AI if GEMINI_API_KEY is configured
+  // 1. Live LLM conversation when GEMINI_API_KEY is configured
   if (isAiEnabled()) {
     const aiResp = await callGeminiChat(text, history, decisions, issueOverview);
     if (aiResp && aiResp.reply) {
       if (aiResp.action?.type === 'update_decision' && aiResp.action.decisionId) {
         const res = await updateDecision(aiResp.action.decisionId, aiResp.action);
         if (!res.error) {
-          actionsTaken.push(`Updated ${res.updated.id} to v${res.updated.version}`);
+          actionsTaken.push(`Updated ${res.updated.id} → v${res.updated.version}`);
         }
       } else if (aiResp.action?.type === 'create_decision' && aiResp.action.title) {
         const created = await createDecision(aiResp.action);
-        actionsTaken.push(`Created ${created.id}: ${created.title}`);
+        actionsTaken.push(`Created ${created.id}`);
       }
       return {
         reply: aiResp.reply,
@@ -126,42 +142,65 @@ export async function handleArchitectChat({ message, history = [], selectedDecis
     }
   }
 
-  // 2. Smart built-in Architect Assistant (works even without external API key!)
+  // 2. Natural, language-matched fallback (100% Turkish OR 100% English — never mixed!)
   const lower = text.toLowerCase();
 
-  // Intent A: Inspect specific Jira ticket (e.g. KAN-2, KAN-5)
+  // Greeting
+  if (/^(merhaba|selam|slm|hey|hi|hello)\b/i.test(lower)) {
+    const activeCount = decisions.filter((d) => d.status === 'Active').length;
+    return {
+      reply: tr
+        ? `Selam! Şu an projede ${activeCount} aktif mimari/iş kararını ve ${issueOverview.length} Jira kartını takip ediyorum. İstersen bir ticket numarası yaz (örneğin KAN-2) beraber inceleyelim, istersen çelişkileri tarayalım ya da bir kararı birlikte güncelleyelim.`
+        : `Hey! I'm tracking ${activeCount} active decisions and ${issueOverview.length} Jira tickets right now. Drop a ticket key (like KAN-2) to inspect it, ask me to scan for conflicts, or tell me which decision you'd like to update.`,
+      actionsTaken
+    };
+  }
+
+  // Ticket inspection
   const ticketMatch = text.match(/\b([A-Z]{2,10}-\d+)\b/);
   if (ticketMatch) {
     const key = ticketMatch[1];
     const issue = await fetchJiraIssue(key);
     const linkedIds = await getLinkedDecisionIds(key);
     const analysis = analyzeIssueContext(issue, decisions, linkedIds);
-    const lines = [
-      `**${key}:** ${issue.summary || '(no summary)'}`,
-      `• Linked Active Decisions: ${
-        analysis.linkedDecisions.length > 0
-          ? analysis.linkedDecisions.map((d) => `${d.id} (${d.title})`).join(', ')
-          : 'None'
-      }`
-    ];
-    if (analysis.conflicts.length > 0) {
-      lines.push(`• **Conflicts Detected (${analysis.conflicts.length}):**`);
-      for (const c of analysis.conflicts) {
-        lines.push(`  - ${c.decisionId}: ${c.reason} → Fix: ${c.requiredFix}`);
+    const linkedNames = analysis.linkedDecisions.map((d) => `${d.id} (${d.title})`).join(', ');
+
+    if (tr) {
+      if (analysis.conflicts.length > 0) {
+        const confLines = analysis.conflicts
+          .map((c) => `• ${c.decisionId} ile çelişiyor: ${c.requiredFix}`)
+          .join('\n');
+        return {
+          reply: `${key} kartına baktım ("${issue.summary || 'başlıksız'}"). Burada kod yazmadan önce düzeltmemiz gereken ${analysis.conflicts.length} önemli çelişki var:\n\n${confLines}\n\nİstersen ilgili kararı birlikte güncelleyebiliriz ya da bu kartı bu kurallara göre düzenleyebilirsin.`,
+          actionsTaken
+        };
       }
-    } else {
-      lines.push('• Status: **Compliant** (0 UNSAT conflicts detected).');
+      return {
+        reply: `${key} kartı ("${issue.summary || 'başlıksız'}") şu an temiz görünüyor, herhangi bir kural çelişkisi yok.${
+          linkedNames ? ` Bu kartı ilgilendiren aktif kurallar: ${linkedNames}.` : ''
+        }`,
+        actionsTaken
+      };
     }
-    const tel = analysis.mcpContextPack?.optimizationTelemetry;
-    if (tel) {
-      lines.push(
-        `• MCP Context Pack: ${tel.compiledTokens} tokens (${tel.tokenSavingsPct}% compressed via BM25 + 0/1 Knapsack).`
-      );
+
+    if (analysis.conflicts.length > 0) {
+      const confLines = analysis.conflicts
+        .map((c) => `• Conflicts with ${c.decisionId}: ${c.requiredFix}`)
+        .join('\n');
+      return {
+        reply: `I checked ${key} ("${issue.summary || 'untitled'}") and spotted ${analysis.conflicts.length} conflict(s) to resolve before coding:\n\n${confLines}`,
+        actionsTaken
+      };
     }
-    return { reply: lines.join('\n'), actionsTaken };
+    return {
+      reply: `${key} ("${issue.summary || 'untitled'}") looks clean — no conflicts detected.${
+        linkedNames ? ` Governing rules: ${linkedNames}.` : ''
+      }`,
+      actionsTaken
+    };
   }
 
-  // Intent B: Update / append rule to a specific decision (e.g. "SEC-001 güncelle: ..." or "Update SEC-001: ...")
+  // Update decision
   const decMatch = text.match(/\b((?:SEC|ADR|BR|API|DEC)-\d{1,4})\b/i);
   const targetDecId = decMatch ? decMatch[1].toUpperCase() : selectedDecisionId;
   const isModifyIntent = /(update|edit|modify|change|add rule|güncelle|değiştir|ekle|düzenle)/i.test(
@@ -180,62 +219,67 @@ export async function handleArchitectChat({ message, history = [], selectedDecis
           : { dos: [...(dec.dos || []), newClause] };
         const res = await updateDecision(dec.id, patch);
         if (!res.error) {
-          actionsTaken.push(`Updated ${dec.id} → v${res.updated.version} & queued Confluence/Jira sync`);
+          actionsTaken.push(`Updated ${dec.id} → v${res.updated.version}`);
           return {
-            reply: `**${dec.id}** güncellendi (**v${res.updated.version}**):\n• Yeni kural (${isNegative ? "DON'T" : 'DO'}): ${newClause}\n• Confluence sayfası ve ilgili Jira ticket'ları arka planda otomatik senkronlanıyor.`,
+            reply: tr
+              ? `Tamamdır, ${dec.id} kararını v${res.updated.version} olarak güncelledim ve "${newClause}" kuralını ekledim. Confluence sayfası ve ilgili Jira kartları da arka planda güncelleniyor.`
+              : `Done — I updated ${dec.id} to v${res.updated.version} with "${newClause}". Confluence and affected Jira tickets are syncing automatically.`,
             actionsTaken,
             decisions: res.decisions
           };
         }
       }
       return {
-        reply: `**${dec.id}: ${dec.title}** (v${dec.version || 1})\n• Özet: ${dec.summary}\n• DO: ${(dec.dos || []).join('; ') || '-'}\n• DON'T: ${(dec.donts || []).join('; ') || '-'}\n\nDeğiştirmek için şöyle yazabilirsin:\n\`${dec.id} güncelle: Refresh token süresi en fazla 7 gün olmalı\``,
+        reply: tr
+          ? `${dec.id} ("${dec.title}") şu an v${dec.version || 1} sürümünde. Özeti: ${dec.summary}\n\nYeni bir kural eklemek istersen bana şöyle yazman yeterli: "${dec.id} güncelle: Refresh token süresi 7 gün olmalı"`
+          : `${dec.id} ("${dec.title}") is currently at v${dec.version || 1}: ${dec.summary}\n\nTo add a rule, just tell me like: "Update ${dec.id}: Refresh tokens must expire in 7 days"`,
         actionsTaken
       };
     }
   }
 
-  // Intent C: Sync Confluence & Jira
+  // Sync Confluence & Jira
   if (/(sync|senkron|confluence)/i.test(lower)) {
     const pub = await publishAllDecisionsToConfluence();
     const sync = await syncAllBoardTickets(pub.decisions);
-    actionsTaken.push(`Published ${pub.publishedCount} Confluence pages & synced ${sync.scanned} Jira tickets`);
+    actionsTaken.push(`Synced ${pub.publishedCount} Confluence pages & ${sync.scanned} Jira tickets`);
     return {
-      reply: `Senkronizasyon tamamlandı:\n• **${pub.publishedCount}** karar Confluence'ta yayınlandı ve etiketlendi.\n• **${sync.scanned}** Jira ticket'ı tarandı (**${sync.conflictsFound}** çelişki işaretlendi).`,
+      reply: tr
+        ? `Her şeyi eşitledim! ${pub.publishedCount} karar sayfası Confluence'ta güncellenip etiketlendi, ${sync.scanned} Jira kartı tarandı ve ${sync.conflictsFound} çelişki işaretlendi.`
+        : `All synced! Published ${pub.publishedCount} labeled pages to Confluence and scanned ${sync.scanned} Jira tickets (${sync.conflictsFound} conflicts flagged).`,
       actionsTaken,
       decisions: pub.decisions
     };
   }
 
-  // Intent D: Audit / Conflicts / Summary
+  // Conflict scan
   if (/(conflict|çelişki|audit|tara|hata|sorun)/i.test(lower)) {
     const conflicting = issueOverview.filter((i) => i.conflictCount > 0);
     if (conflicting.length === 0) {
       return {
-        reply: `Şu an taranan **${issueOverview.length}** Jira ticket'ında **0 çelişki** var (Compliance Score: **${dashboard.complianceScore}%**).`,
+        reply: tr
+          ? `Panodaki ${issueOverview.length} Jira kartını taradım, şu an hiç çelişki görünmüyor — uyumluluk skorumuz %${dashboard.complianceScore}!`
+          : `I scanned all ${issueOverview.length} Jira tickets and everything is clean — ${dashboard.complianceScore}% compliance!`,
         actionsTaken
       };
     }
-    const lines = [
-      `Taranan **${issueOverview.length}** ticket'ta **${conflicting.length}** çelişkili kart bulundu (Compliance Score: **${dashboard.complianceScore}%**):`
-    ];
-    for (const c of conflicting) {
-      lines.push(`• **${c.key}** (${c.conflicts.join(', ')}): ${c.summary}`);
-    }
-    lines.push('\nHerhangi bir kartın detayını görmek için sadece numarasını yaz (ör. `KAN-5`).');
-    return { reply: lines.join('\n'), actionsTaken };
+    const list = conflicting
+      .map((c) => `• ${c.key} (${c.conflicts.join(', ')}): ${c.summary}`)
+      .join('\n');
+    return {
+      reply: tr
+        ? `Panodaki ${issueOverview.length} kart arasında dikkat etmemiz gereken ${conflicting.length} çelişkili kart yakaladım (uyumluluk: %${dashboard.complianceScore}):\n\n${list}\n\nHangisinin detayına bakmak istersen sadece kart kodunu yazman yeterli.`
+        : `I found ${conflicting.length} conflicting ticket(s) out of ${issueOverview.length} (${dashboard.complianceScore}% compliance):\n\n${list}\n\nJust reply with any ticket key to inspect it closely.`,
+      actionsTaken
+    };
   }
 
-  // Default: Summarize active guardrails + show what user can ask
+  // General helpful fallback
   const active = decisions.filter((d) => d.status === 'Active');
-  const lines = [
-    `Şu an **${active.length} aktif karar** ve **${issueOverview.length} Jira ticket'ı** takip ediliyor (Compliance: **${dashboard?.complianceScore ?? 100}%**):`
-  ];
-  for (const d of active.slice(0, 6)) {
-    lines.push(`• **${d.id}** [${d.category}]: ${d.title}`);
-  }
-  lines.push(
-    '\nŞunları doğrudan sohbetten yapabilirsin:\n• `KAN-2` → Ticket analizi & UNSAT çelişki kontrolü\n• `Çelişkileri tara` → Tüm panodaki hatalı kartları listele\n• `SEC-001 güncelle: Refresh token 7 gün olmalı` → Kararı güncelle & Confluence/Jira senkronla\n• `Confluence senkronla` → Tüm kararları Confluence ve Jira ile eşitle'
-  );
-  return { reply: lines.join('\n'), actionsTaken };
+  return {
+    reply: tr
+      ? `Şu an ${active.length} aktif karar ve ${issueOverview.length} Jira kartını takip ediyorum. İstersen "çelişkileri tara" diyebilir, bir kart numarası (ör. KAN-2) yazabilir ya da "SEC-001 güncelle: ..." şeklinde doğrudan kural ekleyebilirsin.\n\n(Not: Tam serbest yapay zeka sohbeti için terminalden GEMINI_API_KEY tanımlarsan tüm sorularına doğal LLM ile cevap verebilirim.)`
+      : `I'm currently tracking ${active.length} active decisions and ${issueOverview.length} Jira tickets. You can ask me to "scan conflicts", drop a ticket key like KAN-2, or say "Update SEC-001: ..." to modify a rule.\n\n(Tip: Set GEMINI_API_KEY via Forge variables to unlock full free-form LLM conversation.)`,
+    actionsTaken
+  };
 }
