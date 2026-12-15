@@ -103,10 +103,53 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
   return lines.join('\n');
 }
 
+/**
+ * Parses inline Markdown (`code`, **bold**, *italic*) into ADF text nodes with marks.
+ */
+function parseInlineMarks(text: string): AdfNode[] {
+  const nodes: AdfNode[] = [];
+  const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push({ type: 'text', text: text.slice(lastIndex, match.index) });
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      nodes.push({
+        type: 'text',
+        text: token.slice(1, -1),
+        marks: [{ type: 'code' }],
+      });
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      nodes.push({
+        type: 'text',
+        text: token.slice(2, -2),
+        marks: [{ type: 'strong' }],
+      });
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      nodes.push({
+        type: 'text',
+        text: token.slice(1, -1),
+        marks: [{ type: 'em' }],
+      });
+    }
+    lastIndex = tokenRegex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push({ type: 'text', text: text.slice(lastIndex) });
+  }
+
+  return nodes.length > 0 ? nodes : [{ type: 'text', text }];
+}
+
 function paragraphNode(text: string): AdfNode {
   return {
     type: 'paragraph',
-    content: [{ type: 'text', text }],
+    content: parseInlineMarks(text),
   };
 }
 
@@ -121,10 +164,13 @@ function headingNode(level: number, text: string): AdfNode {
 function bulletListNode(items: string[]): AdfNode {
   return {
     type: 'bulletList',
-    content: items.map((item) => ({
-      type: 'listItem',
-      content: [paragraphNode(item)],
-    })),
+    content: items.map((item) => {
+      const normalized = item.startsWith('[ ] ') ? `☐ ${item.slice(4)}` : item;
+      return {
+        type: 'listItem',
+        content: [paragraphNode(normalized)],
+      };
+    }),
   };
 }
 

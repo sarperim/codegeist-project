@@ -86,7 +86,7 @@ describe('formatAgentContextMarkdown', () => {
 });
 
 describe('markdownToAdf', () => {
-  it('produces valid ADF doc structure with headings, blockquotes, and bullet lists', () => {
+  it('produces valid ADF doc structure with headings, blockquotes, bullet lists, and inline marks', () => {
     const md = formatAgentContextMarkdown(buildBaseState());
     const adf = markdownToAdf(md);
 
@@ -96,5 +96,11 @@ describe('markdownToAdf', () => {
     expect(adf.content.some((n) => n.type === 'heading')).toBe(true);
     expect(adf.content.some((n) => n.type === 'blockquote')).toBe(true);
     expect(adf.content.some((n) => n.type === 'bulletList')).toBe(true);
+
+    const serialized = JSON.stringify(adf);
+    expect(serialized).toContain('SPECGUARD:MANAGED:v1');
+    expect(serialized).toContain('"type":"strong"');
+    expect(serialized).toContain('"type":"code"');
+    expect(serialized).not.toContain('**MUST:**');
   });
 });

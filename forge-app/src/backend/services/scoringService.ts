@@ -13,6 +13,22 @@ import type {
   MatchedDocResult,
 } from '../../shared/types';
 
+function stemToken(token: string): string {
+  if (token.length >= 5 && token.endsWith('ies')) {
+    return `${token.slice(0, -3)}y`;
+  }
+  if (
+    token.length >= 5 &&
+    token.endsWith('s') &&
+    !token.endsWith('ss') &&
+    !token.endsWith('us') &&
+    !token.endsWith('is')
+  ) {
+    return token.slice(0, -1);
+  }
+  return token;
+}
+
 export function tokenize(text: string): string[] {
   if (!text) {
     return [];
@@ -22,7 +38,9 @@ export function tokenize(text: string): string[] {
     .split(/[^a-z0-9-]+/)
     .map((t) => t.replace(/^-+|-+$/g, ''));
 
-  return rawTokens.filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
+  return rawTokens
+    .filter((t) => t.length >= 2 && !STOP_WORDS.has(t))
+    .map(stemToken);
 }
 
 export function classifyDocType(title: string, labels: string[]): DocType {
@@ -220,7 +238,7 @@ export function scoreCandidates(
   const queryWeights = new Map<string, number>();
   const addWeighted = (tokens: string[], weight: number): void => {
     for (const token of tokens) {
-      queryWeights.set(token, (queryWeights.get(token) ?? 0) + weight);
+      queryWeights.set(token, Math.max(queryWeights.get(token) ?? 0, weight));
     }
   };
 
@@ -267,15 +285,29 @@ export function scoreCandidates(
   const k1 = 1.2;
   const b = 0.75;
 
+  // Compute top-K query max with capped qWeight (only for terms present in corpus)
+  const termMaxContributions: number[] = [];
+  const idfMap = new Map<string, number>();
+  for (const [term, qWeight] of queryWeights.entries()) {
+    const termDf = df.get(term) ?? 0;
+    const idf = Math.max(0.5, Math.log(1 + (N - termDf + 0.5) / (termDf + 0.5)));
+    idfMap.set(term, idf);
+    if (termDf > 0) {
+      termMaxContributions.push(Math.min(2.0, qWeight) * idf);
+    }
+  }
+  termMaxContributions.sort((aVal, bVal) => bVal - aVal);
+  const topKCount = Math.min(3, termMaxContributions.length);
+  const topKMax = termMaxContributions
+    .slice(0, topKCount)
+    .reduce((sum, v) => sum + v, 0);
+
   const rawScored = docsMeta.map((doc) => {
     let rawScore = 0;
-    let maxPossible = 0;
     const matchedTerms: string[] = [];
 
     for (const [term, qWeight] of queryWeights.entries()) {
-      const termDf = df.get(term) ?? 0;
-      const idf = Math.log(1 + (N - termDf + 0.5) / (termDf + 0.5));
-      maxPossible += qWeight * idf * (k1 + 1);
+      const idf = idfMap.get(term) ?? 0;
 
       const freq = doc.bodyTf.get(term) ?? 0;
       let termScore = 0;
@@ -296,9 +328,10 @@ export function scoreCandidates(
       }
     }
 
+    const meetsTermFloor = queryWeights.size < 3 || matchedTerms.length >= 2;
     const normalized =
-      maxPossible > 0
-        ? Math.min(99, Math.round((rawScore / (maxPossible * 0.45)) * 100))
+      meetsTermFloor && topKMax > 0
+        ? Math.min(99, Math.round((rawScore / (topKMax * 0.85)) * 100))
         : 0;
 
     return {
