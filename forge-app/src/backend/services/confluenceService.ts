@@ -151,7 +151,7 @@ export async function getPageById(
 ): Promise<ConfluenceCandidate | null> {
   const client = api.asApp();
   const res = await client.requestConfluence(
-    route`/wiki/rest/api/content/${pageId}?expand=body.storage,metadata.labels,space,version`
+    route`/wiki/api/v2/pages/${pageId}?body-format=storage`
   );
 
   if (res.status === 404) {
@@ -159,11 +159,60 @@ export async function getPageById(
   }
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Confluence page fetch failed (${res.status}): ${body.slice(0, 300)}`);
+    throw new Error(`Confluence v2 page fetch failed (${res.status}): ${body.slice(0, 300)}`);
   }
 
-  const data = (await res.json()) as RawConfluenceContent;
-  return mapContentToCandidate(data);
+  const page = (await res.json()) as {
+    id?: string;
+    title?: string;
+    spaceId?: string;
+    version?: { number?: number };
+    _links?: { webui?: string; base?: string };
+    body?: { storage?: { value?: string } };
+  };
+  if (!page.id || !page.title) {
+    return null;
+  }
+
+  let labels: string[] = [];
+  const labelRes = await client.requestConfluence(
+    route`/wiki/api/v2/pages/${pageId}/labels?limit=25`
+  );
+  if (labelRes.ok) {
+    const labelData = (await labelRes.json()) as {
+      results?: Array<{ name?: string }>;
+    };
+    labels = (labelData.results ?? [])
+      .map((l) => l.name?.toLowerCase().trim() ?? '')
+      .filter(Boolean);
+  }
+
+  let spaceKey = page.spaceId ?? 'UNKNOWN';
+  if (page.spaceId) {
+    const spaceRes = await client.requestConfluence(
+      route`/wiki/api/v2/spaces/${page.spaceId}`
+    );
+    if (spaceRes.ok) {
+      const spaceData = (await spaceRes.json()) as { key?: string };
+      if (spaceData.key) {
+        spaceKey = spaceData.key;
+      }
+    }
+  }
+
+  const webui = page._links?.webui ?? `/spaces/${spaceKey}/pages/${page.id}`;
+  const base = page._links?.base ?? '';
+  const url = webui.startsWith('http') ? webui : `${base}${webui}`;
+
+  return {
+    pageId: String(page.id),
+    title: page.title.trim(),
+    spaceKey,
+    url,
+    labels,
+    plainText: stripConfluenceHtml(page.body?.storage?.value ?? ''),
+    pageVersion: page.version?.number,
+  };
 }
 
 export async function listSpaces(
@@ -171,21 +220,6 @@ export async function listSpaces(
 ): Promise<Array<{ key: string; name: string }>> {
   try {
     const client = api.asApp();
-    const res = await client.requestConfluence(
-      route`/wiki/rest/api/space?status=current&limit=50`
-    );
-    if (res.ok) {
-      const data = (await res.json()) as {
-        results?: Array<{ key?: string; name?: string }>;
-      };
-      return (data.results ?? [])
-        .filter((s): s is { key: string; name: string } => Boolean(s.key && s.name))
-        .map((s) => ({ key: s.key, name: s.name }));
-    }
-
-    const errText = await res.text();
-    console.warn(`Confluence v1 listSpaces failed (${res.status}): ${errText.slice(0, 200)}`);
-
     const v2Res = await client.requestConfluence(
       route`/wiki/api/v2/spaces?limit=50`
     );
@@ -213,9 +247,28 @@ export async function seedDemoPages(
   const created: string[] = [];
   const skipped: string[] = [];
 
+  // 1. Resolve numeric v2 spaceId from spaceKey
+  const spaceRes = await client.requestConfluence(
+    route`/wiki/api/v2/spaces?keys=${spaceKey}&limit=1`
+  );
+  if (!spaceRes.ok) {
+    const errText = await spaceRes.text();
+    throw new Error(
+      `Failed to resolve Confluence space "${spaceKey}" (${spaceRes.status}): ${errText.slice(0, 250)}`
+    );
+  }
+  const spaceData = (await spaceRes.json()) as {
+    results?: Array<{ id?: string; key?: string }>;
+  };
+  const spaceId = spaceData.results?.[0]?.id;
+  if (!spaceId) {
+    throw new Error(`Confluence space "${spaceKey}" was not found.`);
+  }
+
   for (const page of DEMO_SEED_PAGES) {
+    // 2. Check idempotently if page title already exists in this space
     const existingRes = await client.requestConfluence(
-      route`/wiki/rest/api/content?spaceKey=${spaceKey}&title=${page.title}&limit=1`
+      route`/wiki/api/v2/pages?space-id=${spaceId}&title=${page.title}&limit=1`
     );
     if (existingRes.ok) {
       const existingData = (await existingRes.json()) as {
@@ -227,8 +280,9 @@ export async function seedDemoPages(
       }
     }
 
+    // 3. Create page via Confluence REST API v2
     const createRes = await client.requestConfluence(
-      route`/wiki/rest/api/content`,
+      route`/wiki/api/v2/pages`,
       {
         method: 'POST',
         headers: {
@@ -236,14 +290,12 @@ export async function seedDemoPages(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          type: 'page',
+          spaceId: String(spaceId),
+          status: 'current',
           title: page.title,
-          space: { key: spaceKey },
           body: {
-            storage: {
-              value: page.storageHtml,
-              representation: 'storage',
-            },
+            representation: 'storage',
+            value: page.storageHtml,
           },
         }),
       }
