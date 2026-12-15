@@ -1,0 +1,12 @@
+{
+  "name": "specguard-codegeist-2026",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpecGuard — Codegeist 2026 Atlassian Forge app for ADR/BA spec guardrails via Rovo and Forge MCP",
+  "scripts": {
+    "check:policy": "node scripts/check-policy.mjs",
+    "typecheck": "node scripts/run-if-present.mjs forge-app typecheck",
+    "test": "node scripts/run-if-present.mjs forge-app test",
+    "check": "npm run check:policy && npm run typecheck && npm run test"
+  }
+}

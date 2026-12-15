@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: SpecGuard Quality & Policy Gates
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 (matches Forge runtime)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install forge-app dependencies (if scaffolded)
+        run: |
+          if [ -f forge-app/package.json ]; then
+            cd forge-app
+            if [ -f package-lock.json ]; then
+              npm ci
+            else
+              npm install
+            fi
+          else
+            echo "forge-app/package.json not created yet; skipping install."
+          fi
+
+      - name: Policy Gate (NFR-01 / NFR-04)
+        run: npm run check:policy
+
+      - name: TypeScript Typecheck
+        run: npm run typecheck
+
+      - name: Unit Tests
+        run: npm run test
