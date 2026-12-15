@@ -2,11 +2,9 @@
 app:
   runtime:
     name: nodejs22.x
-  rovo:
-    description: Links Confluence ADRs & BA specs to Jira issues, detects conflicts, and exposes structured coding-agent guardrails via Rovo and MCP.
-    categories:
-      - Developer Tools
-      - Productivity
+  description: Links Confluence ADRs & BA specs to Jira issues, detects conflicts,
+    and exposes structured coding-agent guardrails via Rovo and MCP.
+  id: ari:cloud:ecosystem::app/287a1a84-bf5e-4270-a482-bfdb508bed49
 
 modules:
   jira:issuePanel:
@@ -36,8 +34,21 @@ modules:
   rovo:agent:
     - key: specguard-rovo-agent
       name: SpecGuard Architect
-      description: Audits Jira tickets against Confluence ADRs & BA specs, detects subtle conflicts, and syncs MUST/MUST NOT guardrails for coding agents.
-      prompt: resource:rovo-prompt
+      description: Audits Jira tickets against Confluence ADRs & BA specs, detects
+        subtle conflicts, and syncs MUST/MUST NOT guardrails for coding agents.
+      prompt: |
+        You are SpecGuard Architect, an Atlassian Rovo specialist in Software Architecture Governance, ADR compliance, and Business Analysis guardrails.
+
+        Your mission is to help engineers, architects, and AI coding agents ship code that obeys team decisions documented in Confluence.
+
+        When auditing a Jira issue:
+        1. Always follow your `adr-compliance-audit` skill workflow.
+        2. Call `get-issue-spec-state` first to read the Jira ticket summary/description, current linked docs, and human overrides (`removedPageIds` and `pinnedPageIds`).
+        3. Call `find-candidate-specs` with the project's key and relevant technical terms to retrieve Confluence ADR and BA spec candidates.
+        4. Never re-add a Confluence Page ID listed in `removedPageIds`.
+        5. Identify `DEPRECATED` or `SUPERSEDED` ADRs, extract crisp `MUST` and `MUST NOT` rules from active specs, and check every pair of active specs for contradictions (e.g., REST vs GraphQL, Drizzle vs Prisma, conflicting auth or logging mandates).
+        6. Call `save-issue-guardrails` to persist your audited docs and conflict alerts and sync native Jira Remote Links + Agent Context.
+        7. Summarize clearly for the user: applicable specs, extracted guardrails, any deprecated/conflicting ADRs, and whether coding agents can proceed or must wait for an architectural decision.
       conversationStarters:
         - Audit this Jira issue for applicable ADRs and BA specs
         - Check if any linked ADRs are deprecated or conflicting
@@ -51,88 +62,105 @@ modules:
 
   rovo:skill:
     - key: adr-compliance-audit
-      name: ADR & BA Spec Compliance Audit
-      description: Reusable methodology for matching Jira work items to Confluence ADRs/BA specs, identifying deprecated or contradicting decisions, and producing MUST/MUST NOT verification checklists.
-      filename: skills/adr-compliance-audit/SKILL.md
+      source:
+        dir: src/backend/rovo/skills/adr-compliance-audit
+      dependencies:
+        tools:
+          - find-candidate-specs
+          - get-issue-spec-state
+          - save-issue-guardrails
 
   rovo:mcp:
     - key: specguard-mcp-server
+      name: SpecGuard MCP
       tools:
-        - action: mcp-get-issue-guardrails
-          actionVerb: GET
-          name: Get Issue Guardrails
-          description: Returns approved linked Confluence ADRs/BA specs, Page IDs, MUST/MUST NOT rules, and conflict alerts for a Jira issue.
-          schema: issue-key-schema
-        - action: mcp-search-specs
-          actionVerb: GET
-          name: Search Architecture Specs
-          description: Searches configured Confluence spaces and ADR/BA labels for relevant specification pages.
-          schema: search-specs-schema
-        - action: mcp-get-checklist
-          actionVerb: GET
-          name: Get Compliance Checklist
-          description: Returns the MUST/MUST NOT verification checklist and active conflicts for a Jira issue so coding agents can self-verify diffs.
-          schema: issue-key-schema
+        - mcp-get-issue-guardrails
+        - mcp-search-specs
+        - mcp-get-checklist
 
   action:
     - key: find-candidate-specs
       name: Find Candidate Specs
       function: rovo-find-specs
       actionVerb: GET
-      description: Runs the configured Confluence CQL pre-filter to retrieve candidate ADR and BA spec pages.
+      description: Runs the configured Confluence CQL pre-filter to retrieve candidate
+        ADR and BA spec pages.
+      inputs:
+        projectKey:
+          title: Project Key
+          type: string
+          description: Jira project key (e.g. PROJ)
+        query:
+          title: Search Query
+          type: string
+          description: Optional technical keywords or feature description
     - key: get-issue-spec-state
       name: Get Issue Spec State
       function: rovo-get-state
       actionVerb: GET
-      description: Retrieves the Jira issue details, currently linked docs, and human overrides.
+      description: Retrieves the Jira issue details, currently linked docs, and human
+        overrides.
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          description: Jira issue key (e.g. PROJ-12)
     - key: save-issue-guardrails
       name: Save Issue Guardrails
       function: rovo-save-guardrails
       actionVerb: UPDATE
-      description: Saves Rovo-audited specs, MUST/MUST NOT rules, and conflicts, then syncs Remote Links and Agent Context on Jira.
+      description: Saves Rovo-audited specs, MUST/MUST NOT rules, and conflicts, then
+        syncs Remote Links and Agent Context on Jira.
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          description: Jira issue key (e.g. PROJ-12)
+        docsJson:
+          title: Audited Docs JSON
+          type: string
+          description: JSON array of MatchedDocResult objects
+        conflictsJson:
+          title: Conflicts JSON
+          type: string
+          description: JSON array of ConflictAlert objects
     - key: mcp-get-issue-guardrails
+      name: Get Issue Guardrails
       function: mcp-get-guardrails-fn
-      schemas:
-        - key: issue-key-schema
-          inputSchema:
-            type: object
-            properties:
-              issueKey:
-                type: string
-                description: Jira issue key (e.g. PROJ-12)
-            required:
-              - issueKey
-            additionalProperties: false
+      actionVerb: GET
+      description: Returns approved linked Confluence ADRs/BA specs, Page IDs,
+        MUST/MUST NOT rules, and conflict alerts for a Jira issue.
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          description: Jira issue key (e.g. PROJ-12)
     - key: mcp-search-specs
+      name: Search Architecture Specs
       function: mcp-search-specs-fn
-      schemas:
-        - key: search-specs-schema
-          inputSchema:
-            type: object
-            properties:
-              projectKey:
-                type: string
-                description: Jira project key (e.g. PROJ)
-              query:
-                type: string
-                description: Technical keywords or feature description
-            required:
-              - projectKey
-              - query
-            additionalProperties: false
+      actionVerb: GET
+      description: Searches configured Confluence spaces and ADR/BA labels for
+        relevant specification pages.
+      inputs:
+        projectKey:
+          title: Project Key
+          type: string
+          description: Jira project key (e.g. PROJ)
+        query:
+          title: Search Query
+          type: string
+          description: Technical keywords or feature description
     - key: mcp-get-checklist
+      name: Get Compliance Checklist
       function: mcp-get-checklist-fn
-      schemas:
-        - key: issue-key-schema
-          inputSchema:
-            type: object
-            properties:
-              issueKey:
-                type: string
-                description: Jira issue key (e.g. PROJ-12)
-            required:
-              - issueKey
-            additionalProperties: false
+      actionVerb: GET
+      description: Returns the MUST/MUST NOT verification checklist and active
+        conflicts for a Jira issue so coding agents can self-verify diffs.
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          description: Jira issue key (e.g. PROJ-12)
 
   function:
     - key: panel-resolver
@@ -159,10 +187,6 @@ resources:
     path: src/frontend/issue-panel/index.tsx
   - key: project-settings-ui
     path: src/frontend/project-settings/index.tsx
-  - key: rovo-prompt
-    path: src/backend/rovo/agentPrompt.txt
-  - key: rovo-skills
-    path: src/backend/rovo
 
 permissions:
   scopes:
