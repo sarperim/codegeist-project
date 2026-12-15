@@ -70,4 +70,21 @@ describe('conflictService', () => {
     expect(detectConflicts([docA, docB], [rovoAlert])).toHaveLength(1);
     expect(detectConflicts([docA], [rovoAlert])).toHaveLength(0);
   });
+
+  it('does not false-positive on generic domain nouns like webhook between ADR-002 and ADR-003', () => {
+    const adr002 = makeDoc({
+      pageId: '40',
+      title: 'ADR-002: Database Access via Drizzle ORM Repositories',
+      mustRules: ['Use parameterized Drizzle query builders for every subscription, webhook, and audit table operation.'],
+      mustNotRules: ['Import @prisma/client or instantiate Prisma Client anywhere in the codebase.'],
+    });
+    const adr003 = makeDoc({
+      pageId: '41',
+      title: 'ADR-003: Webhook Endpoints Must Enforce HMAC & Idempotency',
+      mustRules: ['Expose incoming provider webhooks as dedicated REST POST endpoints.'],
+      mustNotRules: ['Process a webhook payload or mutate subscription state before HMAC signature verification succeeds.'],
+    });
+
+    expect(detectConflicts([adr002, adr003])).toHaveLength(0);
+  });
 });

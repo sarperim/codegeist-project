@@ -3,24 +3,28 @@ import type { ConflictAlert, MatchedDocResult } from '../../shared/types';
 const POLARITY_TERMS = [
   'rest',
   'graphql',
+  'grpc',
+  'soap',
   'prisma',
   'drizzle',
   'raw sql',
   'jwt',
   'session',
-  'hmac',
-  'idempotency',
-  'pii',
-  'rfc 7807',
-  'webhook',
-  'webhooks',
+  'mongodb',
+  'postgresql',
+  'hard-delete',
 ];
 
+function escapeRegex(value: string): string {
+  return value.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+}
+
 function extractTerms(rules: string[]): Set<string> {
-  const joined = rules.join(' ').toLowerCase();
+  const joined = rules.join(' ');
   const found = new Set<string>();
   for (const term of POLARITY_TERMS) {
-    if (joined.includes(term)) {
+    const regex = new RegExp(`\\b${escapeRegex(term)}\\b`, 'i');
+    if (regex.test(joined)) {
       found.add(term);
     }
   }
