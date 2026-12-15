@@ -1,6 +1,7 @@
 import {
   getDecisions,
   createDecision,
+  updateDecision,
   getLinkedDecisionIds,
   linkDecisionToIssue,
   fetchJiraIssue,
@@ -8,7 +9,8 @@ import {
   searchDecisions,
   checkPlanCompliance,
   getUploadedDoc,
-  logAuditEvent
+  logAuditEvent,
+  getAppSettings
 } from './services/decisions';
 
 export async function getTicketContextAction(payload) {
@@ -16,10 +18,14 @@ export async function getTicketContextAction(payload) {
   if (!issueKey) {
     return { error: 'Missing required input: issueKey (e.g. KAN-1)' };
   }
-  const decisions = await getDecisions();
-  const linkedIds = await getLinkedDecisionIds(issueKey);
-  const issue = await fetchJiraIssue(issueKey);
-  const analysis = analyzeIssueContext(issue, decisions, linkedIds);
+  const [decisions, settings, linkedIds, issue] = await Promise.all([
+    getDecisions(),
+    getAppSettings(),
+    getLinkedDecisionIds(issueKey),
+    fetchJiraIssue(issueKey)
+  ]);
+  const budget = Number(payload?.maxTokens) || settings.mcpTokenBudget || 900;
+  const analysis = analyzeIssueContext(issue, decisions, linkedIds, budget);
 
   const servedIds = analysis.mcpContextPack.governingDecisions.map((d) => d.id);
   const hasConflicts = analysis.conflicts.length > 0;
@@ -132,6 +138,22 @@ export async function saveDecisionAction(payload) {
     success: true,
     savedDecision: created
   };
+}
+
+export async function updateDecisionAction(payload) {
+  if (!payload?.decisionId) {
+    return { error: 'Missing required input: decisionId (e.g. SEC-001)' };
+  }
+  const res = await updateDecision(payload.decisionId, {
+    title: payload.title,
+    category: payload.category,
+    summary: payload.summary,
+    tags: payload.tags,
+    dos: payload.dos,
+    donts: payload.donts,
+    forbiddenTerms: payload.forbiddenTerms
+  });
+  return res;
 }
 
 export async function getUploadedDocAction(payload) {

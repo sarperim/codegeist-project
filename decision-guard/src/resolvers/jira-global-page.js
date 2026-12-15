@@ -1,4 +1,5 @@
 import Resolver from '@forge/resolver';
+import { Queue } from '@forge/events';
 import {
   getDecisions,
   createDecision,
@@ -13,8 +14,14 @@ import {
   getDashboardMetrics,
   listConfluencePages,
   importConfluencePage,
-  seedDemoJiraTickets
+  seedDemoJiraTickets,
+  publishAllDecisionsToConfluence,
+  syncAllBoardTickets,
+  getAppSettings,
+  saveAppSettings
 } from '../services/decisions';
+
+const syncQueue = new Queue({ key: 'decision-sync-queue' });
 
 const resolver = new Resolver();
 
@@ -78,6 +85,25 @@ resolver.define('importConfluencePage', async ({ payload }) => {
 
 resolver.define('seedDemoTickets', async () => {
   return seedDemoJiraTickets();
+});
+
+resolver.define('syncConfluenceAndJira', async () => {
+  try {
+    await syncQueue.push({ body: { action: 'publish-and-sync' } });
+    return { queued: true };
+  } catch (err) {
+    const pub = await publishAllDecisionsToConfluence();
+    const sync = await syncAllBoardTickets(pub.decisions);
+    return { queued: false, publishedCount: pub.publishedCount, sync };
+  }
+});
+
+resolver.define('getSettings', async () => {
+  return getAppSettings();
+});
+
+resolver.define('saveSettings', async ({ payload }) => {
+  return saveAppSettings(payload || {});
 });
 
 export const handler = resolver.getDefinitions();

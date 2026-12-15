@@ -1141,3 +1141,112 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==================== ROVO COMMAND BAR & SETTINGS ==================== */
+.dg-rovo-bar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.dg-rovo-bar:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(12, 102, 228, 0.1);
+}
+
+.dg-rovo-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dg-rovo-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: var(--text);
+  outline: none;
+  padding: 4px 2px;
+}
+
+.dg-rovo-input::placeholder {
+  color: var(--text-subtle);
+}
+
+.dg-prompt-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dg-prompt-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.dg-prompt-chip:hover {
+  background: var(--blue-soft);
+  border-color: rgba(12, 102, 228, 0.25);
+  color: var(--blue-text);
+}
+
+.dg-setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--surface-hover);
+}
+
+.dg-setting-row:last-child {
+  border-bottom: none;
+}
+
+.dg-switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  background: #cbd5e1;
+  cursor: pointer;
+  transition: background 0.18s var(--ease-spring);
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.dg-switch.on {
+  background: var(--blue);
+}
+
+.dg-switch-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(9, 30, 66, 0.25);
+  transition: transform 0.18s var(--ease-spring);
+}
+
+.dg-switch.on .dg-switch-knob {
+  transform: translateX(18px);
+}

@@ -18,12 +18,28 @@ modules:
         function: resolver-2
       title: DecisionGuard Context
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  macro:
+    - key: decision-guard-macro
+      resource: decision-guard-ui
+      resolver:
+        function: confluenceMacroResolver
+      title: DecisionGuard Live Status
+      description: Displays Jira tickets governed by this Confluence spec page and live conflict status.
   trigger:
     - key: auto-link-on-issue-event
       function: onIssueEventFn
       events:
         - avi:jira:created:issue
         - avi:jira:updated:issue
+    - key: auto-ingest-confluence-page
+      function: onConfluencePageEventFn
+      events:
+        - avi:confluence:created:page
+        - avi:confluence:updated:page
+  consumer:
+    - key: decision-sync-consumer
+      queue: decision-sync-queue
+      function: syncConsumerFn
   rovo:agent:
     - key: decision-guard-agent
       name: DecisionGuard Architect
@@ -52,6 +68,7 @@ modules:
         - check-plan-compliance
         - link-decision-to-ticket
         - save-decision
+        - update-decision
         - get-uploaded-doc
       skills:
         - decision-guard-skill
@@ -66,6 +83,7 @@ modules:
           - check-plan-compliance
           - link-decision-to-ticket
           - save-decision
+          - update-decision
           - get-uploaded-doc
   rovo:mcp:
     - key: decision-guard-mcp
@@ -76,6 +94,7 @@ modules:
         - check-plan-compliance
         - link-decision-to-ticket
         - save-decision
+        - update-decision
         - get-uploaded-doc
   action:
     - key: get-ticket-context
@@ -192,6 +211,44 @@ modules:
           type: string
           required: false
           description: Comma-separated anti-pattern keywords that trigger conflict alerts on tickets
+    - key: update-decision
+      name: Update Existing Decision in Hub & Confluence
+      function: updateDecisionFn
+      actionVerb: UPDATE
+      description: >-
+        Modifies an existing DecisionGuard record by ID (increments version,
+        syncs updated spec to Confluence and affected Jira tickets automatically).
+      inputs:
+        decisionId:
+          title: Decision ID
+          type: string
+          required: true
+          description: Existing decision ID to update, e.g. SEC-001
+        title:
+          title: Updated Title
+          type: string
+          required: false
+          description: Optional new title
+        summary:
+          title: Updated Summary
+          type: string
+          required: false
+          description: Optional new summary
+        dos:
+          title: Updated Do Rules
+          type: string
+          required: false
+          description: Optional newline-separated Do rules
+        donts:
+          title: Updated Don't Rules
+          type: string
+          required: false
+          description: Optional newline-separated Don't rules
+        forbiddenTerms:
+          title: Updated Forbidden Terms
+          type: string
+          required: false
+          description: Optional comma-separated conflict trigger terms
     - key: get-uploaded-doc
       name: Get Uploaded Markdown Document
       function: getUploadedDocFn
@@ -220,10 +277,19 @@ modules:
       handler: rovo-actions.linkDecisionAction
     - key: saveDecisionFn
       handler: rovo-actions.saveDecisionAction
+    - key: updateDecisionFn
+      handler: rovo-actions.updateDecisionAction
     - key: getUploadedDocFn
       handler: rovo-actions.getUploadedDocAction
     - key: onIssueEventFn
       handler: triggers/issue-trigger.onIssueEvent
+    - key: onConfluencePageEventFn
+      handler: triggers/confluence-trigger.onConfluencePageEvent
+    - key: syncConsumerFn
+      handler: consumers/sync-consumer.processSyncJob
+      timeoutSeconds: 120
+    - key: confluenceMacroResolver
+      handler: confluence-macro.handler
 resources:
   - key: decision-guard-ui
     path: static/decision-guard-ui/dist
@@ -233,6 +299,11 @@ permissions:
     - read:jira-work
     - write:jira-work
     - read:page:confluence
+    - write:page:confluence
+    - read:space:confluence
+    - read:label:confluence
+    - read:confluence-content.summary
+    - write:confluence-content
   content:
     styles:
       - 'unsafe-inline'

@@ -2,6 +2,7 @@
   "dependencies": {
     "@forge/api": "^8.6.0",
     "@forge/bridge": "^7.0.0",
+    "@forge/events": "^3.0.12",
     "@forge/kvs": "^2.1.4",
     "@forge/react": "^12.0.0",
     "@forge/resolver": "^2.0.0",

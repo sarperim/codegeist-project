@@ -1,5 +1,6 @@
 import { kvs } from '@forge/kvs';
 import api, { route } from '@forge/api';
+import { Queue } from '@forge/events';
 import { aiParseMarkdown, aiAuditIssue, isAiEnabled } from './ai';
 import {
   solveFormalConstraints,
@@ -9,9 +10,45 @@ import {
   compileOptimalMcpPack,
   scoreDecisionsBM25
 } from '../engine/context-optimizer';
+import { publishDecisionToConfluence } from './confluence';
+
+const syncQueue = new Queue({ key: 'decision-sync-queue' });
 
 const DECISIONS_KEY = 'decisions:all';
 const LINKS_PREFIX = 'links:';
+const SETTINGS_KEY = 'settings:app';
+
+export const DEFAULT_SETTINGS = {
+  commentMode: 'all', // 'all' | 'conflicts_only' | 'off'
+  autoLabelJira: true,
+  includeDecisionIdLabels: true,
+  autoLinkConfluence: true,
+  autoPublishConfluence: true,
+  mcpTokenBudget: 900,
+  confluenceRootTitle: 'DecisionGuard Specs'
+};
+
+export async function getAppSettings() {
+  const stored = await kvs.get(SETTINGS_KEY);
+  return { ...DEFAULT_SETTINGS, ...(stored || {}) };
+}
+
+export async function saveAppSettings(patch) {
+  const current = await getAppSettings();
+  const next = {
+    ...current,
+    ...(patch || {}),
+    mcpTokenBudget: Number(patch?.mcpTokenBudget ?? current.mcpTokenBudget) || 900
+  };
+  await kvs.set(SETTINGS_KEY, next);
+  await logAuditEvent({
+    source: 'Control Center',
+    tool: 'update-settings',
+    status: 'SYNCED',
+    summary: `Updated automation config (comments: ${next.commentMode}, labels: ${next.autoLabelJira ? 'on' : 'off'}, MCP budget: ${next.mcpTokenBudget} tokens).`
+  });
+  return next;
+}
 
 export const SAMPLE_DECISIONS = [
   {
@@ -206,9 +243,18 @@ export async function updateDecision(decisionId, patch) {
   }
 
   await saveDecisions(updated);
-  await syncAllBoardTickets(updated);
+  const settings = await getAppSettings();
+  try {
+    await syncQueue.push({
+      body: {
+        action: settings.autoPublishConfluence ? 'publish-and-sync' : 'sync-board'
+      }
+    });
+  } catch (err) {
+    await syncAllBoardTickets(updated);
+  }
   await logAuditEvent({
-    source: 'Hub',
+    source: 'Hub / Rovo',
     tool: 'edit-decision',
     status: 'SYNCED',
     decisionIds: [decisionId],
@@ -500,18 +546,23 @@ export async function importMarkdownDecisions({ markdown, files, defaultCategory
   const updated = [...createdList, ...existing];
   await saveDecisions(updated);
 
-  // Automatically re-sync all existing Kanban tickets against the newly imported decisions!
-  const syncStats = await syncAllBoardTickets(updated);
+  // Queue background publish to Confluence + full Jira ticket spec comments, links & labels
+  try {
+    await syncQueue.push({ body: { action: 'publish-and-sync' } });
+  } catch (err) {
+    console.error('[DecisionGuard] Queue push failed, running inline sync:', err);
+    await syncAllBoardTickets(updated);
+  }
 
   await logAuditEvent({
     source: isAiEnabled() ? 'AI Auto-Sync' : 'Auto-Sync',
     tool: 'import-and-sync-board',
     status: 'SYNCED',
     decisionIds: createdList.map((d) => d.id),
-    summary: `Imported ${createdList.length} decision(s) & auto-synced ${syncStats.scanned} Jira ticket(s) (${syncStats.conflictsFound} conflict(s) flagged).`
+    summary: `Imported ${createdList.length} decision(s) & queued automatic Confluence publishing + Jira spec comments & labels.`
   });
 
-  return { imported: createdList, decisions: updated, syncStats };
+  return { imported: createdList, decisions: updated };
 }
 
 const UPLOAD_PREFIX = 'upload:';
@@ -1132,15 +1183,32 @@ export function extractTextFromAdf(node) {
   return '';
 }
 
-export async function syncIssueLabels(issueKey, currentLabels, hasConflict, isGuarded) {
+export async function syncIssueLabels(
+  issueKey,
+  currentLabels,
+  hasConflict,
+  isGuarded,
+  decisionIds = []
+) {
   const existing = Array.isArray(currentLabels) ? currentLabels : [];
-  const cleaned = existing.filter(
-    (l) => l !== 'decision-conflict' && l !== 'decision-guarded'
-  );
+  // Keep user's custom labels; replace DecisionGuard-managed labels cleanly
+  const isDgLabel = (l) =>
+    l === 'decision-conflict' ||
+    l === 'decision-guarded' ||
+    /^(adr|sec|br|api|dec)-\d{1,4}$/i.test(l);
+  const cleaned = existing.filter((l) => !isDgLabel(l));
+
   if (hasConflict) {
     cleaned.push('decision-conflict');
   } else if (isGuarded) {
     cleaned.push('decision-guarded');
+  }
+
+  for (const id of decisionIds) {
+    const slug = String(id || '').toLowerCase().trim();
+    if (slug && !cleaned.includes(slug)) {
+      cleaned.push(slug);
+    }
   }
 
   // Avoid infinite avi:jira:updated:issue loops by skipping if unchanged
@@ -1165,11 +1233,304 @@ export async function syncIssueLabels(issueKey, currentLabels, hasConflict, isGu
           }
         })
       });
+    if (!res.ok) {
+      console.error(`[DecisionGuard] Label update failed for ${issueKey}:`, res.status);
+    } else {
+      console.log(`[DecisionGuard] Labels synced on ${issueKey}:`, cleaned.join(', '));
+    }
     return res.ok;
   } catch (err) {
-    console.error('Error syncing Jira labels:', err);
+    console.error('[DecisionGuard] Error syncing Jira labels:', err);
     return false;
   }
+}
+
+function buildSpecCommentAdf(issueKey, activeGoverning, conflicts) {
+  const hasConflicts = conflicts.length > 0;
+  const content = [
+    {
+      type: 'heading',
+      attrs: { level: 3 },
+      content: [
+        {
+          type: 'text',
+          text: hasConflicts
+            ? `DecisionGuard: ${conflicts.length} Spec Conflict(s) & Governing Decisions`
+            : `DecisionGuard: ${activeGoverning.length} Governing Spec(s) Attached`
+        }
+      ]
+    }
+  ];
+
+  if (hasConflicts) {
+    content.push({
+      type: 'panel',
+      attrs: { panelType: 'error' },
+      content: conflicts.map((c) => ({
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: `${c.decisionId} (${c.category}): `, marks: [{ type: 'strong' }] },
+          { type: 'text', text: `${c.reason} ` },
+          { type: 'text', text: `Required fix: ${c.requiredFix}`, marks: [{ type: 'em' }] }
+        ]
+      }))
+    });
+  }
+
+  if (activeGoverning.length > 0) {
+    content.push({
+      type: 'paragraph',
+      content: [
+        {
+          type: 'text',
+          text: `Governing Architecture & Business Specs for ${issueKey}:`,
+          marks: [{ type: 'strong' }]
+        }
+      ]
+    });
+
+    content.push({
+      type: 'bulletList',
+      content: activeGoverning.map((dec) => {
+        const inlineParts = [
+          dec.confluenceUrl
+            ? {
+                type: 'text',
+                text: `${dec.id}: ${dec.title}`,
+                marks: [{ type: 'strong' }, { type: 'link', attrs: { href: dec.confluenceUrl } }]
+              }
+            : {
+                type: 'text',
+                text: `${dec.id}: ${dec.title}`,
+                marks: [{ type: 'strong' }]
+              },
+          { type: 'text', text: ` [${dec.category}] — ${dec.summary}` }
+        ];
+        if (dec.dos?.length) {
+          inlineParts.push({ type: 'text', text: ` | DO: ${dec.dos.join('; ')}` });
+        }
+        if (dec.donts?.length) {
+          inlineParts.push({ type: 'text', text: ` | DON'T: ${dec.donts.join('; ')}` });
+        }
+        return {
+          type: 'listItem',
+          content: [{ type: 'paragraph', content: inlineParts }]
+        };
+      })
+    });
+  }
+
+  content.push({
+    type: 'paragraph',
+    content: [
+      {
+        type: 'text',
+        text: 'Synced automatically by DecisionGuard (Confluence ↔ Jira ↔ Rovo MCP).',
+        marks: [{ type: 'em' }]
+      }
+    ]
+  });
+
+  return { type: 'doc', version: 1, content };
+}
+
+export async function upsertSpecCommentOnIssue(issueKey, activeGoverning, conflicts) {
+  if (activeGoverning.length === 0 && conflicts.length === 0) return false;
+
+  const fingerprint = JSON.stringify({
+    gov: activeGoverning.map((d) => `${d.id}:${d.version || 1}:${d.confluenceUrl || ''}`).sort(),
+    conf: conflicts.map((c) => `${c.decisionId}:${c.reason}`).sort()
+  });
+
+  const cacheKey = `spec-comment:${issueKey}`;
+  const cached = await kvs.get(cacheKey);
+  if (cached?.fingerprint === fingerprint && cached?.commentId) {
+    return false;
+  }
+
+  const adfBody = buildSpecCommentAdf(issueKey, activeGoverning, conflicts);
+
+  try {
+    let commentId = cached?.commentId || null;
+    if (commentId) {
+      const updRes = await api
+        .asApp()
+        .requestJira(route`/rest/api/3/issue/${issueKey}/comment/${commentId}`, {
+          method: 'PUT',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ body: adfBody })
+        });
+      if (updRes.ok) {
+        await kvs.set(cacheKey, { commentId, fingerprint });
+        console.log(`[DecisionGuard] Updated spec comment ${commentId} on ${issueKey}`);
+        return true;
+      }
+      // If deleted manually, fall through to POST
+      commentId = null;
+    }
+
+    const postRes = await api
+      .asApp()
+      .requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ body: adfBody })
+      });
+    if (postRes.ok) {
+      const data = await postRes.json();
+      await kvs.set(cacheKey, { commentId: data.id, fingerprint });
+      console.log(`[DecisionGuard] Posted spec comment ${data.id} on ${issueKey}`);
+      return true;
+    } else {
+      console.error(`[DecisionGuard] Comment POST failed for ${issueKey}:`, postRes.status);
+    }
+  } catch (err) {
+    console.error(`[DecisionGuard] upsertSpecCommentOnIssue error for ${issueKey}:`, err);
+  }
+  return false;
+}
+
+export async function attachConfluenceRemoteLinks(issueKey, governingDecisions) {
+  for (const dec of governingDecisions) {
+    if (!dec.confluenceUrl) continue;
+    try {
+      await api
+        .asApp()
+        .requestJira(route`/rest/api/3/issue/${issueKey}/remotelink`, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            globalId: `decision-guard:${dec.id}`,
+            application: {
+              type: 'com.atlassian.confluence',
+              name: 'Confluence'
+            },
+            relationship: 'governed by spec',
+            object: {
+              url: dec.confluenceUrl,
+              title: `${dec.id}: ${dec.title}`,
+              summary: `[${dec.category}] ${dec.summary}`.slice(0, 200)
+            }
+          })
+        });
+    } catch (err) {
+      console.error(`[DecisionGuard] Remote link failed for ${issueKey} -> ${dec.id}:`, err);
+    }
+  }
+}
+
+export async function enforceSpecsOnIssue(issueKey, decisionsOverride) {
+  const decisions = decisionsOverride || (await getDecisions());
+  if (decisions.length === 0) {
+    console.log(`[DecisionGuard] enforceSpecsOnIssue(${issueKey}): no decisions in hub yet.`);
+    return null;
+  }
+
+  const settings = await getAppSettings();
+  const currentLinked = await getLinkedDecisionIds(issueKey);
+  const issue = await fetchJiraIssue(issueKey);
+  const analysis = await analyzeIssueWithAI(
+    issue,
+    decisions,
+    currentLinked,
+    settings.mcpTokenBudget
+  );
+
+  const newlyMatchedIds = [
+    ...analysis.suggestedDecisions.map((s) => s.decision.id),
+    ...analysis.conflicts.map((c) => c.decisionId)
+  ];
+  const mergedLinks = Array.from(new Set([...currentLinked, ...newlyMatchedIds]));
+  if (mergedLinks.length !== currentLinked.length) {
+    await setLinkedDecisionIds(issueKey, mergedLinks);
+  }
+
+  const activeGoverning = decisions.filter(
+    (d) => d.status === 'Active' && mergedLinks.includes(d.id)
+  );
+
+  // 1. Sync Jira labels (respecting autoLabelJira & includeDecisionIdLabels settings)
+  if (settings.autoLabelJira) {
+    await syncIssueLabels(
+      issueKey,
+      issue.labels,
+      analysis.conflicts.length > 0,
+      activeGoverning.length > 0,
+      settings.includeDecisionIdLabels ? activeGoverning.map((d) => d.id) : []
+    );
+  }
+
+  // 2. Write / update structured specs comment on Jira ticket (respecting commentMode setting)
+  if (
+    settings.commentMode === 'all' ||
+    (settings.commentMode === 'conflicts_only' && analysis.conflicts.length > 0)
+  ) {
+    await upsertSpecCommentOnIssue(issueKey, activeGoverning, analysis.conflicts);
+  }
+
+  // 3. Attach native Jira Remote Links to Confluence spec pages (respecting autoLinkConfluence)
+  if (settings.autoLinkConfluence) {
+    await attachConfluenceRemoteLinks(issueKey, activeGoverning);
+  }
+
+  if (activeGoverning.length > 0 || analysis.conflicts.length > 0) {
+    await logAuditEvent({
+      source: 'Auto-Sync',
+      tool: 'enforce-specs',
+      issueKey,
+      status: analysis.conflicts.length > 0 ? 'BLOCKED' : 'PASS',
+      decisionIds: activeGoverning.map((d) => d.id),
+      summary:
+        analysis.conflicts.length > 0
+          ? `Wrote specs + ${analysis.conflicts.length} conflict alert(s) & labels to ${issueKey}.`
+          : `Wrote ${activeGoverning.length} governing spec(s) + Confluence links & labels to ${issueKey}.`
+    });
+  }
+
+  return {
+    issueKey,
+    linkedIds: activeGoverning.map((d) => d.id),
+    conflictCount: analysis.conflicts.length
+  };
+}
+
+export async function publishAllDecisionsToConfluence() {
+  const decisions = await getDecisions();
+  let publishedCount = 0;
+  const updated = [];
+
+  for (const dec of decisions) {
+    const res = await publishDecisionToConfluence(dec);
+    if (res.ok) {
+      publishedCount++;
+      updated.push({
+        ...dec,
+        confluencePageId: res.confluencePageId,
+        confluenceUrl: res.confluenceUrl || dec.confluenceUrl || ''
+      });
+    } else {
+      updated.push(dec);
+    }
+  }
+
+  await saveDecisions(updated);
+  await logAuditEvent({
+    source: 'Confluence Sync',
+    tool: 'publish-to-confluence',
+    status: 'SYNCED',
+    decisionIds: updated.map((d) => d.id),
+    summary: `Published & labeled ${publishedCount}/${updated.length} decision spec(s) to Confluence.`
+  });
+  return { publishedCount, total: updated.length, decisions: updated };
 }
 
 export async function fetchJiraIssue(issueKey) {
@@ -1226,8 +1587,8 @@ const SEMANTIC_SYNONYMS = {
   logcreditcard: ['logcard', 'kredikartilog', 'printcard', 'carddebug']
 };
 
-export async function analyzeIssueWithAI(issue, decisions, linkedIds) {
-  const base = analyzeIssueContext(issue, decisions, linkedIds);
+export async function analyzeIssueWithAI(issue, decisions, linkedIds, maxTokens = 900) {
+  const base = analyzeIssueContext(issue, decisions, linkedIds, maxTokens);
   const activeDecisions = decisions.filter((d) => d.status === 'Active');
 
   const aiResult = await aiAuditIssue(issue, activeDecisions);
@@ -1293,24 +1654,10 @@ export async function syncAllBoardTickets(decisionsOverride) {
   let conflictsFound = 0;
 
   for (const issue of issues) {
-    const currentLinked = await getLinkedDecisionIds(issue.key);
-    const analysis = await analyzeIssueWithAI(issue, decisions, currentLinked);
-    const newlyMatched = [
-      ...analysis.suggestedDecisions.map((s) => s.decision.id),
-      ...analysis.conflicts.map((c) => c.decisionId)
-    ];
-    const mergedLinks = Array.from(new Set([...currentLinked, ...newlyMatched]));
-    if (mergedLinks.length !== currentLinked.length) {
-      await setLinkedDecisionIds(issue.key, mergedLinks);
+    const res = await enforceSpecsOnIssue(issue.key, decisions);
+    if (res && res.conflictCount > 0) {
+      conflictsFound += res.conflictCount;
     }
-    if (analysis.conflicts.length > 0) conflictsFound += analysis.conflicts.length;
-
-    await syncIssueLabels(
-      issue.key,
-      issue.labels,
-      analysis.conflicts.length > 0,
-      mergedLinks.length > 0
-    );
   }
 
   return { scanned: issues.length, conflictsFound };

@@ -1,7 +1,7 @@
 ---
 name: decision-guard
 description: Govern Jira tickets with structured Architecture Decisions (ADRs), Business Analysis rules, and Security constraints.
-allowed-tools: get-ticket-context search-decisions check-plan-compliance link-decision-to-ticket save-decision get-uploaded-doc
+allowed-tools: get-ticket-context search-decisions check-plan-compliance link-decision-to-ticket save-decision update-decision get-uploaded-doc
 ---
 
 # DecisionGuard Skill Instructions

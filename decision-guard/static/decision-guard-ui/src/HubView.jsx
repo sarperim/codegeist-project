@@ -73,10 +73,20 @@ function ComplianceRing({ score }) {
 }
 
 export default function HubView() {
-  const [mainTab, setMainTab] = useState('library'); // 'library' | 'map' | 'dashboard' | 'audit'
+  const [mainTab, setMainTab] = useState('library'); // 'library' | 'map' | 'dashboard' | 'audit' | 'settings'
   const [decisions, setDecisions] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [dashboard, setDashboard] = useState(null);
+  const [settings, setSettings] = useState({
+    commentMode: 'all',
+    autoLabelJira: true,
+    includeDecisionIdLabels: true,
+    autoLinkConfluence: true,
+    autoPublishConfluence: true,
+    mcpTokenBudget: 900,
+    confluenceRootTitle: 'DecisionGuard Specs'
+  });
+  const [rovoPrompt, setRovoPrompt] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [filterCat, setFilterCat] = useState('ALL');
@@ -122,18 +132,59 @@ export default function HubView() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [decRes, dashRes] = await Promise.all([
+      const [decRes, dashRes, setRes] = await Promise.all([
         invoke('getDecisions'),
-        invoke('getDashboard')
+        invoke('getDashboard'),
+        invoke('getSettings')
       ]);
       const list = decRes?.decisions || [];
       setDecisions(list);
       setDashboard(dashRes || null);
+      if (setRes) setSettings(setRes);
       setSelectedId((prev) =>
         prev && list.some((d) => d.id === prev) ? prev : list[0]?.id || null
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveSetting = async (patch) => {
+    const optimistic = { ...settings, ...patch };
+    setSettings(optimistic);
+    setBusy(true);
+    try {
+      const saved = await invoke('saveSettings', optimistic);
+      setSettings(saved || optimistic);
+      setBanner({
+        type: 'success',
+        text: 'Automation settings saved — active immediately for Jira triggers, Confluence sync, and Forge MCP.'
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAskRovoCommand = async (customPrompt) => {
+    const promptText = (customPrompt || rovoPrompt || '').trim();
+    if (!promptText) return;
+    try {
+      await rovo.open({
+        type: 'forge',
+        agentKey: 'decision-guard-agent',
+        agentName: 'DecisionGuard Architect',
+        prompt: promptText
+      });
+      setRovoPrompt('');
+      setBanner({
+        type: 'info',
+        text: 'Opened Rovo Architect. Click Refresh after Rovo finishes updating decisions.'
+      });
+    } catch (err) {
+      setBanner({
+        type: 'warning',
+        text: `Could not open Rovo automatically (${err?.message || 'check Rovo availability'}).`
+      });
     }
   };
 
@@ -284,13 +335,33 @@ export default function HubView() {
       } else {
         setBanner({
           type: 'success',
-          text: `Created ${res.createdCount} tickets in ${res.projectKey}. Auto-Trigger is syncing labels and conflict alerts.`
+          text: `Created ${res.createdCount} tickets in ${res.projectKey}. Auto-Trigger is writing spec comments, Confluence links, and labels.`
         });
         setTimeout(() => {
           setMainTab('map');
           loadAll();
-        }, 4000);
+        }, 4500);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSyncConfluenceAndJira = async () => {
+    setBusy(true);
+    setBanner({
+      type: 'info',
+      text: 'Publishing all decisions to Confluence (with labels) & writing spec comments, links, and labels to all Jira tickets...'
+    });
+    try {
+      const res = await invoke('syncConfluenceAndJira');
+      setBanner({
+        type: 'success',
+        text: res?.queued
+          ? 'Background Confluence & Jira sync started! Refresh in ~10 seconds to see Confluence links, labels, and spec comments live.'
+          : `Published ${res?.publishedCount || 0} Confluence pages & synced ${res?.sync?.scanned || 0} Jira tickets!`
+      });
+      setTimeout(() => loadAll(), 6000);
     } finally {
       setBusy(false);
     }
@@ -500,6 +571,14 @@ export default function HubView() {
             </button>
             <button
               className="dg-btn dg-btn-subtle"
+              onClick={handleSyncConfluenceAndJira}
+              disabled={busy}
+            >
+              <IconZap size={15} />
+              Sync Confluence &amp; Jira
+            </button>
+            <button
+              className="dg-btn dg-btn-subtle"
               onClick={handleSeedDemoTickets}
               disabled={busy}
             >
@@ -518,6 +597,73 @@ export default function HubView() {
             </button>
           </div>
         </header>
+
+        {/* Rovo Conversational Command Bar */}
+        <div className="dg-rovo-bar">
+          <form
+            className="dg-rovo-input-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAskRovoCommand();
+            }}
+          >
+            <span style={{ color: '#0c66e4', display: 'flex' }}>
+              <IconSparkles size={16} />
+            </span>
+            <input
+              className="dg-rovo-input"
+              placeholder="Ask Rovo Architect to modify a decision, audit conflicts, or draft a new ADR..."
+              value={rovoPrompt}
+              onChange={(e) => setRovoPrompt(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="dg-btn dg-btn-rovo dg-btn-sm"
+              disabled={!rovoPrompt.trim()}
+            >
+              Ask Rovo
+            </button>
+          </form>
+          <div className="dg-prompt-chips">
+            <button
+              type="button"
+              className="dg-prompt-chip"
+              onClick={() =>
+                handleAskRovoCommand(
+                  'Search all Active decisions using search-decisions and summarize our key Security & Architecture guardrails.'
+                )
+              }
+            >
+              Summarize active guardrails
+            </button>
+            <button
+              type="button"
+              className="dg-prompt-chip"
+              onClick={() =>
+                handleAskRovoCommand(
+                  selectedDecision
+                    ? `Let's update ${selectedDecision.id} ("${selectedDecision.title}"). First show me its current rules, then ask what I want to change and apply it with update-decision.`
+                    : 'Help me update an existing decision using update-decision.'
+                )
+              }
+            >
+              {selectedDecision
+                ? `Modify ${selectedDecision.id} with Rovo`
+                : 'Modify a decision with Rovo'}
+            </button>
+            <button
+              type="button"
+              className="dg-prompt-chip"
+              onClick={() =>
+                handleAskRovoCommand(
+                  'Help me draft a new Architecture Decision Record (ADR). Ask me 2 quick questions, then save it with save-decision.'
+                )
+              }
+            >
+              Draft new ADR via chat
+            </button>
+          </div>
+        </div>
 
         {/* Compact Midas KPI Strip */}
         <section className="dg-kpi-grid">
@@ -663,6 +809,12 @@ export default function HubView() {
             >
               Agent Activity
               <span className="dg-tab-count tabular">{auditLogs.length}</span>
+            </button>
+            <button
+              className={`dg-tab ${mainTab === 'settings' ? 'active' : ''}`}
+              onClick={() => setMainTab('settings')}
+            >
+              Settings
             </button>
           </nav>
         </div>
@@ -918,6 +1070,11 @@ export default function HubView() {
                               : ''}
                           </span>
                           <span className="dg-id">v{selectedDecision.version || 1}</span>
+                          {selectedDecision.confluencePageId && (
+                            <span className="dg-lozenge loz-architecture">
+                              Confluence Synced (#{selectedDecision.confluencePageId})
+                            </span>
+                          )}
                           {selectedGraphMetrics && (
                             <span
                               className="dg-lozenge loz-api tabular"
@@ -929,6 +1086,18 @@ export default function HubView() {
                         </div>
 
                         <div className="dg-actions">
+                          <button
+                            className="dg-btn dg-btn-rovo dg-btn-sm"
+                            onClick={() =>
+                              handleAskRovoCommand(
+                                `I want to review and modify decision ${selectedDecision.id} ("${selectedDecision.title}"). Summarize its current Do's/Don'ts and ask what changes I'd like to apply with update-decision.`
+                              )
+                            }
+                            disabled={busy}
+                          >
+                            <IconSparkles size={13} />
+                            Edit with Rovo
+                          </button>
                           <button
                             className="dg-btn dg-btn-subtle dg-btn-sm"
                             onClick={() => startEdit(selectedDecision)}
@@ -1250,6 +1419,134 @@ export default function HubView() {
                 ))}
               </div>
             )}
+          </div>
+        )}
+        {/* ==================== VIEW 5: AUTOMATION SETTINGS ==================== */}
+        {mainTab === 'settings' && (
+          <div className="dg-surface">
+            <h3 className="dg-section-title" style={{ marginBottom: 4 }}>
+              Automation &amp; MCP Configuration
+            </h3>
+            <p className="dg-card-summary" style={{ marginBottom: 14 }}>
+              Configure how DecisionGuard automatically enforces specs across Jira,
+              Confluence, Rovo AI, and your Forge MCP Server.
+            </p>
+
+            <div className="dg-setting-row">
+              <div>
+                <strong style={{ fontSize: 13.5 }}>Jira Spec Comments</strong>
+                <div style={{ fontSize: 12.5, color: '#626f86' }}>
+                  Automatically write structured governing specs and Confluence links as a
+                  single self-updating comment on Jira tickets.
+                </div>
+              </div>
+              <div className="dg-segmented">
+                {[
+                  { id: 'all', label: 'All Matched' },
+                  { id: 'conflicts_only', label: 'Conflicts Only' },
+                  { id: 'off', label: 'Off' }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    className={`dg-seg-btn ${settings.commentMode === opt.id ? 'active' : ''}`}
+                    onClick={() => handleSaveSetting({ commentMode: opt.id })}
+                    disabled={busy}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="dg-setting-row">
+              <div>
+                <strong style={{ fontSize: 13.5 }}>Auto-Label Kanban Cards</strong>
+                <div style={{ fontSize: 12.5, color: '#626f86' }}>
+                  Stamp <code>decision-conflict</code> or <code>decision-guarded</code> on
+                  Jira tickets automatically.
+                </div>
+              </div>
+              <button
+                className={`dg-switch ${settings.autoLabelJira ? 'on' : ''}`}
+                onClick={() =>
+                  handleSaveSetting({ autoLabelJira: !settings.autoLabelJira })
+                }
+                disabled={busy}
+              >
+                <span className="dg-switch-knob" />
+              </button>
+            </div>
+
+            <div className="dg-setting-row">
+              <div>
+                <strong style={{ fontSize: 13.5 }}>Include Decision ID Labels</strong>
+                <div style={{ fontSize: 12.5, color: '#626f86' }}>
+                  Also tag Jira cards with specific rule IDs (e.g. <code>sec-001</code>,{' '}
+                  <code>adr-003</code>) for instant board filtering.
+                </div>
+              </div>
+              <button
+                className={`dg-switch ${settings.includeDecisionIdLabels ? 'on' : ''}`}
+                onClick={() =>
+                  handleSaveSetting({
+                    includeDecisionIdLabels: !settings.includeDecisionIdLabels
+                  })
+                }
+                disabled={busy}
+              >
+                <span className="dg-switch-knob" />
+              </button>
+            </div>
+
+            <div className="dg-setting-row">
+              <div>
+                <strong style={{ fontSize: 13.5 }}>
+                  Bi-Directional Confluence Sync &amp; Remote Links
+                </strong>
+                <div style={{ fontSize: 12.5, color: '#626f86' }}>
+                  Automatically publish decisions as labeled Confluence pages and attach
+                  native Confluence links to Jira tickets.
+                </div>
+              </div>
+              <button
+                className={`dg-switch ${settings.autoPublishConfluence ? 'on' : ''}`}
+                onClick={() =>
+                  handleSaveSetting({
+                    autoPublishConfluence: !settings.autoPublishConfluence,
+                    autoLinkConfluence: !settings.autoPublishConfluence
+                  })
+                }
+                disabled={busy}
+              >
+                <span className="dg-switch-knob" />
+              </button>
+            </div>
+
+            <div className="dg-setting-row">
+              <div>
+                <strong style={{ fontSize: 13.5 }}>
+                  MCP 0/1 Knapsack Token Budget
+                </strong>
+                <div style={{ fontSize: 12.5, color: '#626f86' }}>
+                  Maximum token budget used by the BM25 + 0/1 Knapsack DP compiler when
+                  serving Context Packs to AI coding agents via <code>rovo:mcp</code>.
+                </div>
+              </div>
+              <div className="dg-segmented">
+                {[600, 900, 1500].map((val) => (
+                  <button
+                    key={val}
+                    className={`dg-seg-btn tabular ${
+                      Number(settings.mcpTokenBudget) === val ? 'active' : ''
+                    }`}
+                    onClick={() => handleSaveSetting({ mcpTokenBudget: val })}
+                    disabled={busy}
+                  >
+                    {val} tok
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         )}
       </div>
