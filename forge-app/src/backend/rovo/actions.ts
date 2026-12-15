@@ -1,4 +1,5 @@
 import { MAX_ROVO_EXCERPT_CHARS } from '../../shared/constants';
+import { getEffectiveDocRules } from '../../shared/rules';
 import type {
   ConflictAlert,
   IssueSpecState,
@@ -31,16 +32,51 @@ function parseJsonInput<T>(value: unknown, fallback: T): T {
  * Pure helper: formats IssueSpecState into the structured rovo:mcp get-issue-guardrails payload.
  */
 export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrailsResponse {
-  const activeSpecs = state.docs
-    .filter((d) => d.lifecycleStatus === 'ACTIVE' || d.lifecycleStatus === 'DRAFT')
-    .map((d) => ({
+  const activeDocs = state.docs.filter(
+    (d) => d.lifecycleStatus === 'ACTIVE' || d.lifecycleStatus === 'DRAFT'
+  );
+
+  const waivedRules: McpGuardrailsResponse['waivedRules'] = [];
+  const activeSpecs = activeDocs.map((d) => {
+    const eff = getEffectiveDocRules(d, state.disabledRules);
+    for (const text of eff.waivedMust) {
+      waivedRules.push({
+        pageId: d.pageId,
+        docTitle: d.title,
+        ruleType: 'MUST',
+        text,
+      });
+    }
+    for (const text of eff.waivedMustNot) {
+      waivedRules.push({
+        pageId: d.pageId,
+        docTitle: d.title,
+        ruleType: 'MUST_NOT',
+        text,
+      });
+    }
+    return {
       pageId: d.pageId,
       title: d.title,
       docType: d.docType,
       url: d.url,
       confidence: d.confidence,
-      mustRules: d.mustRules,
-      mustNotRules: d.mustNotRules,
+      mustRules: eff.activeMust,
+      mustNotRules: eff.activeMustNot,
+    };
+  });
+
+  const customRules = (state.customRules ?? [])
+    .filter((r) => r.enabled)
+    .map((r) => ({ id: r.id, ruleType: r.ruleType, text: r.text }));
+
+  const staleSpecs = state.docs
+    .filter((d) => d.latestPageVersion && d.pageVersion && d.latestPageVersion > d.pageVersion)
+    .map((d) => ({
+      pageId: d.pageId,
+      title: d.title,
+      linkedVersion: d.pageVersion as number,
+      latestVersion: d.latestPageVersion as number,
     }));
 
   const warnings = state.docs
@@ -55,12 +91,15 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
   const hasHighConflict = state.conflicts.some((c) => c.severity === 'HIGH');
   const instruction = hasHighConflict
     ? 'BLOCKING CONFLICT DETECTED: Stop and ask the developer to resolve the conflicting ADRs before writing code. Still fetch the Confluence Page IDs below for context.'
-    : 'Fetch every Confluence Page ID listed in activeSpecs via Confluence MCP before writing code, obey all MUST/MUST NOT rules, and call get-compliance-checklist to self-verify your diff.';
+    : 'Fetch every Confluence Page ID listed in activeSpecs via Confluence MCP before writing code, obey all MUST/MUST NOT rules (plus customRules, ignoring waivedRules), and call get-compliance-checklist to self-verify your diff.';
 
   return {
     issueKey: state.issueKey,
     auditLevel: state.auditLevel,
     activeSpecs,
+    customRules,
+    waivedRules,
+    staleSpecs,
     warnings,
     conflicts: state.conflicts,
     instruction,
@@ -77,7 +116,8 @@ export function buildMcpChecklistResponse(state: IssueSpecState): McpChecklistRe
   );
 
   for (const doc of activeDocs) {
-    doc.mustRules.forEach((rule, idx) => {
+    const eff = getEffectiveDocRules(doc, state.disabledRules);
+    eff.activeMust.forEach((rule, idx) => {
       checklist.push({
         id: `${doc.pageId}:must:${idx + 1}`,
         pageId: doc.pageId,
@@ -86,7 +126,7 @@ export function buildMcpChecklistResponse(state: IssueSpecState): McpChecklistRe
         requirement: rule,
       });
     });
-    doc.mustNotRules.forEach((rule, idx) => {
+    eff.activeMustNot.forEach((rule, idx) => {
       checklist.push({
         id: `${doc.pageId}:must_not:${idx + 1}`,
         pageId: doc.pageId,
@@ -94,6 +134,16 @@ export function buildMcpChecklistResponse(state: IssueSpecState): McpChecklistRe
         ruleType: 'MUST_NOT',
         requirement: rule,
       });
+    });
+  }
+
+  for (const custom of (state.customRules ?? []).filter((r) => r.enabled)) {
+    checklist.push({
+      id: `custom:${custom.id}`,
+      pageId: 'TICKET-CUSTOM',
+      docTitle: 'Ticket-Specific Custom Guardrail',
+      ruleType: custom.ruleType,
+      requirement: custom.text,
     });
   }
 

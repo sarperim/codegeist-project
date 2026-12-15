@@ -1,11 +1,38 @@
 import Resolver from '@forge/resolver';
-import type { PanelStateResponse, SearchDocsResponse } from '../../shared/types';
+import { formatAgentContextMarkdown } from '../../shared/formatting';
+import type {
+  IssueSpecState,
+  PanelStateResponse,
+  ProjectSettings,
+  SearchDocsResponse,
+} from '../../shared/types';
 import { searchCandidatePages } from '../services/confluenceService';
 import { getIssueState, getProjectSettings } from '../services/kvsService';
 import { classifyDocType, detectLifecycleStatus } from '../services/scoringService';
-import { pinIssueDoc, removeIssueDoc, scanIssue } from '../services/specOrchestrator';
+import {
+  addCustomIssueRule,
+  deleteCustomIssueRule,
+  dismissOutdatedDocs,
+  enrichStaleVersions,
+  pinIssueDoc,
+  removeIssueDoc,
+  scanIssue,
+  toggleCustomIssueRule,
+  toggleIssueRule,
+} from '../services/specOrchestrator';
 
 const resolver = new Resolver();
+
+function buildPanelResponse(
+  state: IssueSpecState,
+  settings: ProjectSettings
+): PanelStateResponse {
+  return {
+    state,
+    settings,
+    agentContextPreview: formatAgentContextMarkdown(state),
+  };
+}
 
 resolver.define('getIssueState', async (req): Promise<PanelStateResponse> => {
   const { issueKey, projectKey } = (req.payload ?? {}) as {
@@ -19,16 +46,18 @@ resolver.define('getIssueState', async (req): Promise<PanelStateResponse> => {
   const resolvedProject = (projectKey ?? issueKey.split('-')[0]).toUpperCase();
   const existing = await getIssueState(issueKey);
   if (existing) {
-    const settings = await getProjectSettings(resolvedProject);
-    return { state: existing, settings };
+    const [settings, enriched] = await Promise.all([
+      getProjectSettings(resolvedProject),
+      enrichStaleVersions(existing),
+    ]);
+    return buildPanelResponse(enriched, settings);
   }
 
-  // Lazy initial scan on first panel open
   const result = await scanIssue(issueKey, resolvedProject, {
     force: true,
     useUserContext: false,
   });
-  return { state: result.state, settings: result.settings };
+  return buildPanelResponse(result.state, result.settings);
 });
 
 resolver.define('rescanIssue', async (req): Promise<PanelStateResponse> => {
@@ -45,7 +74,7 @@ resolver.define('rescanIssue', async (req): Promise<PanelStateResponse> => {
     useUserContext: false,
     preserveRovo: false,
   });
-  return { state: result.state, settings: result.settings };
+  return buildPanelResponse(result.state, result.settings);
 });
 
 resolver.define('removeDoc', async (req): Promise<PanelStateResponse> => {
@@ -60,7 +89,7 @@ resolver.define('removeDoc', async (req): Promise<PanelStateResponse> => {
 
   const state = await removeIssueDoc(issueKey, projectKey, pageId);
   const settings = await getProjectSettings(state.projectKey);
-  return { state, settings };
+  return buildPanelResponse(state, settings);
 });
 
 resolver.define('searchDocs', async (req): Promise<SearchDocsResponse> => {
@@ -104,7 +133,94 @@ resolver.define('pinDoc', async (req): Promise<PanelStateResponse> => {
 
   const state = await pinIssueDoc(issueKey, projectKey, pageId);
   const settings = await getProjectSettings(state.projectKey);
-  return { state, settings };
+  return buildPanelResponse(state, settings);
+});
+
+resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
+  const { issueKey, projectKey, pageId, ruleType, ruleText, enabled } = (req.payload ??
+    {}) as {
+    issueKey?: string;
+    projectKey?: string;
+    pageId?: string;
+    ruleType?: 'MUST' | 'MUST_NOT';
+    ruleText?: string;
+    enabled?: boolean;
+  };
+  if (!issueKey || !pageId || !ruleType || !ruleText || typeof enabled !== 'boolean') {
+    throw new Error('issueKey, pageId, ruleType, ruleText, and enabled are required');
+  }
+
+  const state = await toggleIssueRule(
+    issueKey,
+    projectKey,
+    pageId,
+    ruleType,
+    ruleText,
+    enabled
+  );
+  const settings = await getProjectSettings(state.projectKey);
+  return buildPanelResponse(state, settings);
+});
+
+resolver.define('dismissOutdatedDocs', async (req): Promise<PanelStateResponse> => {
+  const { issueKey, projectKey } = (req.payload ?? {}) as {
+    issueKey?: string;
+    projectKey?: string;
+  };
+  if (!issueKey) {
+    throw new Error('issueKey is required');
+  }
+
+  const state = await dismissOutdatedDocs(issueKey, projectKey);
+  const settings = await getProjectSettings(state.projectKey);
+  return buildPanelResponse(state, settings);
+});
+
+resolver.define('addCustomRule', async (req): Promise<PanelStateResponse> => {
+  const { issueKey, projectKey, ruleType, text } = (req.payload ?? {}) as {
+    issueKey?: string;
+    projectKey?: string;
+    ruleType?: 'MUST' | 'MUST_NOT';
+    text?: string;
+  };
+  if (!issueKey || !ruleType || !text) {
+    throw new Error('issueKey, ruleType, and text are required');
+  }
+
+  const state = await addCustomIssueRule(issueKey, projectKey, ruleType, text);
+  const settings = await getProjectSettings(state.projectKey);
+  return buildPanelResponse(state, settings);
+});
+
+resolver.define('toggleCustomRule', async (req): Promise<PanelStateResponse> => {
+  const { issueKey, projectKey, ruleId, enabled } = (req.payload ?? {}) as {
+    issueKey?: string;
+    projectKey?: string;
+    ruleId?: string;
+    enabled?: boolean;
+  };
+  if (!issueKey || !ruleId || typeof enabled !== 'boolean') {
+    throw new Error('issueKey, ruleId, and enabled are required');
+  }
+
+  const state = await toggleCustomIssueRule(issueKey, projectKey, ruleId, enabled);
+  const settings = await getProjectSettings(state.projectKey);
+  return buildPanelResponse(state, settings);
+});
+
+resolver.define('deleteCustomRule', async (req): Promise<PanelStateResponse> => {
+  const { issueKey, projectKey, ruleId } = (req.payload ?? {}) as {
+    issueKey?: string;
+    projectKey?: string;
+    ruleId?: string;
+  };
+  if (!issueKey || !ruleId) {
+    throw new Error('issueKey and ruleId are required');
+  }
+
+  const state = await deleteCustomIssueRule(issueKey, projectKey, ruleId);
+  const settings = await getProjectSettings(state.projectKey);
+  return buildPanelResponse(state, settings);
 });
 
 export const panelHandler = resolver.getDefinitions();
