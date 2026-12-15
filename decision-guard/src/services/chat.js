@@ -201,10 +201,25 @@ export async function handleArchitectChat({ message, history = [], selectedDecis
     };
   }
 
-  // Update decision
+  // Formal UNSAT Check FIRST (unless user is explicitly editing with "ID güncelle: ...")
+  const explicitEditCmd = text.match(/\b((?:SEC|ADR|BR|API|DEC)-\d{1,4})\b.*:/i);
+  if (!explicitEditCmd) {
+    const formalCheck = solveFormalConstraints(text, decisions);
+    if (!formalCheck.satisfiable && formalCheck.unsatProofs.length > 0) {
+      const p = formalCheck.unsatProofs[0];
+      return {
+        reply: tr
+          ? `Hayır, eklememelisin — bu istediğin **${p.decisionId}** (${p.decisionTitle}) kararıyla doğrudan çelişiyor!\n\n• Formal İspat: ${p.proof}\n• Bunun yerine yapmamız gereken: ${p.requiredFix}\n\nEğer bu kuralı gerçekten değiştirmek istiyorsan "${p.decisionId} güncelle: ..." yazabilir veya karar panelinden Supersede ile yeni karara geçebilirsin.`
+          : `No — that directly contradicts **${p.decisionId}** (${p.decisionTitle})!\n\n• Formal Proof: ${p.proof}\n• Required approach: ${p.requiredFix}\n\nIf you intentionally want to change this rule, write "Update ${p.decisionId}: ..." or use Supersede.`,
+        actionsTaken: [`Formal UNSAT Check: Blocked by ${p.decisionId}`]
+      };
+    }
+  }
+
+  // Update decision (only when explicit decision ID is mentioned OR explicit edit verb without question)
   const decMatch = text.match(/\b((?:SEC|ADR|BR|API|DEC)-\d{1,4})\b/i);
-  const targetDecId = decMatch ? decMatch[1].toUpperCase() : selectedDecisionId;
-  const isModifyIntent = /(update|edit|modify|change|add rule|güncelle|değiştir|ekle|düzenle)/i.test(
+  const targetDecId = decMatch ? decMatch[1].toUpperCase() : null;
+  const isModifyIntent = /(update|edit|modify|change|güncelle|guncelle|değiştir|degistir|düzenle|duzenle)/i.test(
     lower
   );
 
@@ -272,18 +287,6 @@ export async function handleArchitectChat({ message, history = [], selectedDecis
         ? `Panodaki ${issueOverview.length} kart arasında dikkat etmemiz gereken ${conflicting.length} çelişkili kart yakaladım (uyumluluk: %${dashboard.complianceScore}):\n\n${list}\n\nHangisinin detayına bakmak istersen sadece kart kodunu yazman yeterli.`
         : `I found ${conflicting.length} conflicting ticket(s) out of ${issueOverview.length} (${dashboard.complianceScore}% compliance):\n\n${list}\n\nJust reply with any ticket key to inspect it closely.`,
       actionsTaken
-    };
-  }
-
-  // Formal UNSAT Check directly on the user's message (catches "local storage eklemek istiyorum" etc. immediately!)
-  const formalCheck = solveFormalConstraints(text, decisions);
-  if (!formalCheck.satisfiable && formalCheck.unsatProofs.length > 0) {
-    const p = formalCheck.unsatProofs[0];
-    return {
-      reply: tr
-        ? `Dur bir saniye — bu istediğin **${p.decisionId}** (${p.decisionTitle}) kararıyla doğrudan çelişiyor!\n\n• Formal İspat: \`${p.proof}\`\n• Bunun yerine yapmamız gereken: ${p.requiredFix}\n\nEğer bu kuralı gerçekten değiştirmek istiyorsan bana "${p.decisionId} güncelle: ..." şeklinde yazabilir veya karar kartından **Supersede** ile yeni bir karara geçebilirsin.`
-        : `Hold on — that directly contradicts **${p.decisionId}** (${p.decisionTitle})!\n\n• Formal Proof: \`${p.proof}\`\n• Required approach: ${p.requiredFix}\n\nIf you intentionally want to evolve this rule, tell me "Update ${p.decisionId}: ..." or use Supersede in the Decision detail panel.`,
-      actionsTaken: [`Formal UNSAT Check: Blocked by ${p.decisionId}`]
     };
   }
 
