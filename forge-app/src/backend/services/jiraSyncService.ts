@@ -1,0 +1,83 @@
+import { REMOTELINK_PREFIX } from '../../shared/constants';
+import { formatAgentContextMarkdown } from '../../shared/formatting';
+import type { IssueSpecState, ProjectSettings } from '../../shared/types';
+import {
+  deleteRemoteLinkByGlobalId,
+  getRemoteLinks,
+  updateCustomField,
+  upsertManagedComment,
+  upsertRemoteLink,
+} from './jiraApiService';
+
+/**
+ * Reconciles Remote Links and writes Agent Context to the configured Jira custom field
+ * (with automatic managed-comment fallback when no custom field is bound/accessible).
+ */
+export async function syncIssueToJira(
+  state: IssueSpecState,
+  settings: ProjectSettings
+): Promise<IssueSpecState> {
+  // 1. Reconcile SpecGuard-owned Remote Links idempotently
+  const existingLinks = await getRemoteLinks(state.issueKey);
+  const desiredGlobalIds = new Set(
+    state.docs.map((doc) => `${REMOTELINK_PREFIX}${doc.pageId}`)
+  );
+
+  for (const doc of state.docs) {
+    try {
+      await upsertRemoteLink(state.issueKey, doc);
+    } catch (err) {
+      console.warn(`RemoteLink upsert warning for ${doc.pageId}:`, err);
+    }
+  }
+
+  for (const link of existingLinks) {
+    if (
+      link.globalId &&
+      link.globalId.startsWith(REMOTELINK_PREFIX) &&
+      !desiredGlobalIds.has(link.globalId)
+    ) {
+      try {
+        await deleteRemoteLinkByGlobalId(state.issueKey, link.globalId);
+      } catch (err) {
+        console.warn(`RemoteLink delete warning for ${link.globalId}:`, err);
+      }
+    }
+  }
+
+  // 2. Write Agent Context Markdown to custom field or managed comment fallback
+  const markdown = formatAgentContextMarkdown(state);
+  let syncedTarget: IssueSpecState['syncedTarget'] = 'REMOTE_LINKS_ONLY';
+  let managedCommentId = state.managedCommentId;
+
+  if (settings.agentContextFieldId) {
+    const wroteField = await updateCustomField(
+      state.issueKey,
+      settings.agentContextFieldId,
+      markdown
+    );
+    if (wroteField) {
+      syncedTarget = 'CUSTOM_FIELD';
+    }
+  }
+
+  if (syncedTarget !== 'CUSTOM_FIELD' && settings.commentFallback) {
+    const commentId = await upsertManagedComment(
+      state.issueKey,
+      markdown,
+      state.managedCommentId
+    );
+    if (commentId) {
+      managedCommentId = commentId;
+      syncedTarget = 'MANAGED_COMMENT';
+    }
+  }
+
+  return {
+    ...state,
+    managedCommentId,
+    syncedTarget,
+    lastSyncedAt: new Date().toISOString(),
+    lastError: undefined,
+  };
+}
