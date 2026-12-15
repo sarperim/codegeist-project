@@ -1,0 +1,99 @@
+export interface DemoSeedPage {
+  title: string;
+  labels: string[];
+  storageHtml: string;
+}
+
+export const DEMO_SEED_PAGES: DemoSeedPage[] = [
+  {
+    title: 'ADR-001: Legacy Prisma ORM Usage',
+    labels: ['adr', 'deprecated'],
+    storageHtml: `
+      <p><strong>Status:</strong> Superseded by ADR-002</p>
+      <h2>Context</h2>
+      <p>Early prototypes used Prisma Client directly inside HTTP route handlers for subscription and billing queries.</p>
+      <h2>Decision</h2>
+      <ul>
+        <li><strong>MUST:</strong> Use Prisma Client for PostgreSQL database queries. (Superseded)</li>
+        <li><strong>MUST NOT:</strong> Write Drizzle repositories. (Superseded)</li>
+      </ul>
+      <p><em>Note: This decision is superseded by ADR-002: Database Access via Drizzle ORM Repositories.</em></p>
+    `.trim(),
+  },
+  {
+    title: 'ADR-002: Database Access via Drizzle ORM Repositories',
+    labels: ['adr'],
+    storageHtml: `
+      <p><strong>Status:</strong> Accepted</p>
+      <h2>Context</h2>
+      <p>To keep bundle sizes predictable, enforce strict SQL typing, and centralize database access, all services are migrating from Prisma to Drizzle ORM.</p>
+      <h2>Decision &amp; Constraints</h2>
+      <ul>
+        <li><strong>MUST:</strong> Route all PostgreSQL reads and writes through Drizzle ORM repository modules under src/db/repositories/.</li>
+        <li><strong>MUST:</strong> Use parameterized Drizzle query builders for every subscription, webhook, and audit table operation.</li>
+        <li><strong>MUST NOT:</strong> Import @prisma/client or instantiate Prisma Client anywhere in the codebase.</li>
+        <li><strong>MUST NOT:</strong> Execute raw string-interpolated SQL queries inside HTTP handlers or controllers.</li>
+      </ul>
+    `.trim(),
+  },
+  {
+    title: 'ADR-003: Webhook Endpoints Must Enforce HMAC & Idempotency',
+    labels: ['adr'],
+    storageHtml: `
+      <p><strong>Status:</strong> Accepted</p>
+      <h2>Context</h2>
+      <p>External billing and subscription providers retry webhook deliveries whenever network timeouts occur. Unverified or non-idempotent webhook handlers risk spoofing and duplicate cancellations.</p>
+      <h2>Decision &amp; Constraints</h2>
+      <ul>
+        <li><strong>MUST:</strong> Expose incoming provider webhooks as dedicated REST POST endpoints under /webhooks/* and verify the X-Signature-256 HMAC-SHA256 header using constant-time comparison before parsing events.</li>
+        <li><strong>MUST:</strong> Require and persist the X-Idempotency-Key header (or event ID) so duplicate webhook deliveries return 200 OK without re-applying state transitions.</li>
+        <li><strong>MUST NOT:</strong> Process a webhook payload or mutate subscription state before HMAC signature verification succeeds.</li>
+        <li><strong>MUST NOT:</strong> Return 500 or throw unhandled errors on duplicate idempotent deliveries.</li>
+      </ul>
+    `.trim(),
+  },
+  {
+    title: 'BA-004: Subscription Cancellation Audit Trail & Grace Period',
+    labels: ['ba-spec'],
+    storageHtml: `
+      <p><strong>Status:</strong> Accepted</p>
+      <h2>Business Requirements</h2>
+      <p>When a customer cancels a paid subscription via a billing webhook or account action, Finance and Compliance require an immutable audit record and an accurate grace-period window until the end of the current billing cycle.</p>
+      <h2>Constraints &amp; Acceptance Rules</h2>
+      <ul>
+        <li><strong>MUST:</strong> Write an audit_events record containing actorId, action "SUBSCRIPTION_CANCELLED", subscriptionId, and correlationId for every cancellation event.</li>
+        <li><strong>MUST:</strong> Set status = "PENDING_CANCELLATION" and populate gracePeriodEndsAt rather than immediately deleting or hard-revoking access before period end.</li>
+        <li><strong>MUST NOT:</strong> Log or store raw PII (customer email, IP address, auth tokens, or card PAN) inside audit_events.metadata or application logs.</li>
+        <li><strong>MUST NOT:</strong> Hard-delete subscription records on cancellation.</li>
+      </ul>
+    `.trim(),
+  },
+  {
+    title: 'ADR-005: API Errors Must Follow RFC 7807 Problem Details',
+    labels: ['adr'],
+    storageHtml: `
+      <p><strong>Status:</strong> Accepted</p>
+      <h2>Context</h2>
+      <p>Clients and monitoring pipelines rely on uniform machine-readable error envelopes across all backend services.</p>
+      <h2>Decision &amp; Constraints</h2>
+      <ul>
+        <li><strong>MUST:</strong> Return application/problem+json responses following RFC 7807 (type, title, status, detail, instance) for all 4xx and 5xx HTTP errors.</li>
+        <li><strong>MUST NOT:</strong> Leak stack traces, database error messages, or internal secrets in HTTP error responses.</li>
+      </ul>
+    `.trim(),
+  },
+  {
+    title: 'ADR-006: Public Endpoints Must Use GraphQL Only',
+    labels: ['adr'],
+    storageHtml: `
+      <p><strong>Status:</strong> Accepted</p>
+      <h2>Context</h2>
+      <p>To unify client SDK generation and schema introspection across web and mobile apps, the platform team standardized external endpoints on a single GraphQL gateway.</p>
+      <h2>Decision &amp; Constraints</h2>
+      <ul>
+        <li><strong>MUST:</strong> Serve all newly added external endpoints through GraphQL mutations and queries on /graphql.</li>
+        <li><strong>MUST NOT:</strong> Expose new REST endpoints on the public API gateway.</li>
+      </ul>
+    `.trim(),
+  },
+];

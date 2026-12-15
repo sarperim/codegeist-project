@@ -19,6 +19,7 @@ import ForgeReconciler, {
 import type {
   CreateFieldResponse,
   ProjectSettings,
+  SeedDemoDocsResponse,
   SettingsPageDataResponse,
 } from '../../shared/types';
 
@@ -34,6 +35,7 @@ const ProjectSettingsApp: React.FC = () => {
   const [autoSync, setAutoSync] = useState(true);
   const [commentFallback, setCommentFallback] = useState(true);
   const [agentContextFieldId, setAgentContextFieldId] = useState<string>('');
+  const [seedSpaceKey, setSeedSpaceKey] = useState<string>('');
   const [availableSpaces, setAvailableSpaces] = useState<Array<{ key: string; name: string }>>([]);
   const [textFields, setTextFields] = useState<Array<{ id: string; name: string }>>([]);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -60,6 +62,7 @@ const ProjectSettingsApp: React.FC = () => {
         setAgentContextFieldId(data.settings.agentContextFieldId ?? '');
         setAvailableSpaces(data.spaces);
         setTextFields(data.textFields);
+        setSeedSpaceKey(data.settings.spaces[0] ?? data.spaces[0]?.key ?? '');
       } catch (err) {
         if (!active) return;
         setMessage({
@@ -84,7 +87,10 @@ const ProjectSettingsApp: React.FC = () => {
     try {
       const parsedSpaces = spacesInput
         .split(',')
-        .map((s) => s.trim().toUpperCase())
+        .map((s) => {
+          const trimmed = s.trim();
+          return trimmed.startsWith('~') ? trimmed : trimmed.toUpperCase();
+        })
         .filter(Boolean);
       const parsedLabels = labelsInput
         .split(',')
@@ -133,6 +139,30 @@ const ProjectSettingsApp: React.FC = () => {
       setMessage({
         type: 'error',
         text: err instanceof Error ? err.message : 'Failed to create custom field.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSeedDemoDocs = async (): Promise<void> => {
+    if (!projectKey || !seedSpaceKey) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const res = await invokeRpc<SeedDemoDocsResponse>('seedDemoDocs', {
+        projectKey,
+        spaceKey: seedSpaceKey,
+      });
+      setSpacesInput(res.settings.spaces.join(', '));
+      setMessage({
+        type: 'success',
+        text: `Demo specs seeded into space "${res.spaceKey}": ${res.created.length} created, ${res.skipped.length} already existed.`,
+      });
+    } catch (err) {
+      setMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to seed demo specs.',
       });
     } finally {
       setSaving(false);
@@ -245,6 +275,37 @@ const ProjectSettingsApp: React.FC = () => {
             Save Settings
           </Button>
         </Box>
+
+        <Stack space="space.075">
+          <Heading size="small">Demo &amp; Judge Quick Setup</Heading>
+          <Text>
+            Create all 6 sample ADR &amp; BA specification pages (with labels) inside your
+            Confluence space in one click and bind that space to this Jira project.
+          </Text>
+          <Inline space="space.100" alignBlock="center">
+            <Select
+              inputId="seed-space-select"
+              options={availableSpaces.map((s) => ({
+                label: `${s.name} (${s.key})`,
+                value: s.key,
+              }))}
+              value={
+                availableSpaces
+                  .map((s) => ({ label: `${s.name} (${s.key})`, value: s.key }))
+                  .find((o) => o.value === seedSpaceKey) ?? undefined
+              }
+              placeholder="Select Confluence space..."
+              onChange={(opt) => setSeedSpaceKey(String(opt?.value ?? ''))}
+            />
+            <Button
+              appearance="default"
+              isDisabled={saving || !seedSpaceKey}
+              onClick={handleSeedDemoDocs}
+            >
+              Seed 6 Demo ADR/BA Specs into Confluence
+            </Button>
+          </Inline>
+        </Stack>
       </Stack>
     </Box>
   );

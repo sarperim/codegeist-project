@@ -197,4 +197,5 @@ permissions:
     - read:content:confluence
     - read:space:confluence
     - search:confluence
+    - write:confluence-content
     - storage:app

@@ -11,6 +11,12 @@ describe('confluenceService helpers', () => {
     expect(cql).toContain('ORDER BY lastmodified DESC');
   });
 
+  it('preserves lowercase personal space keys starting with ~ in CQL', () => {
+    const personalKey = '~7120209cf31b4da6bd4628a64ca1038fbaaf43';
+    const cql = buildCqlQuery([personalKey, 'eng'], ['adr']);
+    expect(cql).toContain(`space in ("${personalKey}", "ENG")`);
+  });
+
   it('strips Confluence storage HTML while preserving headings and list items', () => {
     const html = `
       <h2>Decision</h2>
