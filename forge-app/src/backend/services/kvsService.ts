@@ -80,7 +80,10 @@ export async function saveProjectSettings(
     ...settings,
     projectKey: projectKey.toUpperCase(),
     spaces: (settings.spaces ?? current.spaces)
-      .map((s) => s.trim().toUpperCase())
+      .map((s) => {
+        const trimmed = s.trim();
+        return trimmed.startsWith('~') ? trimmed : trimmed.toUpperCase();
+      })
       .filter(Boolean),
     labels: (settings.labels ?? current.labels)
       .map((l) => l.trim().toLowerCase())

@@ -1,6 +1,7 @@
 import api, { route } from '@forge/api';
 import { DEFAULT_LABELS, MAX_CANDIDATES, MAX_PLAIN_TEXT_CHARS } from '../../shared/constants';
 import type { ConfluenceCandidate, ProjectSettings } from '../../shared/types';
+import { DEMO_SEED_PAGES } from './demoSeedData';
 
 function escapeCqlString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').trim();
@@ -16,7 +17,12 @@ export function buildCqlQuery(
 ): string {
   const clauses: string[] = ['type = "page"'];
 
-  const cleanSpaces = spaces.map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const cleanSpaces = spaces
+    .map((s) => {
+      const trimmed = s.trim();
+      return trimmed.startsWith('~') ? trimmed : trimmed.toUpperCase();
+    })
+    .filter(Boolean);
   if (cleanSpaces.length > 0) {
     clauses.push(`space in (${cleanSpaces.map((s) => `"${escapeCqlString(s)}"`).join(', ')})`);
   }
@@ -165,7 +171,7 @@ export async function listSpaces(
 ): Promise<Array<{ key: string; name: string }>> {
   const client = useUserContext ? api.asUser() : api.asApp();
   const res = await client.requestConfluence(
-    route`/wiki/rest/api/space?type=global&status=current&limit=50`
+    route`/wiki/rest/api/space?status=current&limit=50`
   );
   if (!res.ok) {
     return [];
@@ -176,4 +182,83 @@ export async function listSpaces(
   return (data.results ?? [])
     .filter((s): s is { key: string; name: string } => Boolean(s.key && s.name))
     .map((s) => ({ key: s.key, name: s.name }));
+}
+
+export async function seedDemoPages(
+  spaceKey: string
+): Promise<{ created: string[]; skipped: string[] }> {
+  const client = api.asUser();
+  const created: string[] = [];
+  const skipped: string[] = [];
+
+  for (const page of DEMO_SEED_PAGES) {
+    const existingRes = await client.requestConfluence(
+      route`/wiki/rest/api/content?spaceKey=${spaceKey}&title=${page.title}&limit=1`
+    );
+    if (existingRes.ok) {
+      const existingData = (await existingRes.json()) as {
+        results?: Array<{ id?: string }>;
+      };
+      if ((existingData.results ?? []).length > 0) {
+        skipped.push(page.title);
+        continue;
+      }
+    }
+
+    const createRes = await client.requestConfluence(
+      route`/wiki/rest/api/content`,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          type: 'page',
+          title: page.title,
+          space: { key: spaceKey },
+          body: {
+            storage: {
+              value: page.storageHtml,
+              representation: 'storage',
+            },
+          },
+        }),
+      }
+    );
+
+    if (!createRes.ok) {
+      const errText = await createRes.text();
+      throw new Error(
+        `Failed to create "${page.title}" in space ${spaceKey} (${createRes.status}): ${errText.slice(0, 250)}`
+      );
+    }
+
+    const createdPage = (await createRes.json()) as { id?: string };
+    if (createdPage.id && page.labels.length > 0) {
+      const labelRes = await client.requestConfluence(
+        route`/wiki/rest/api/content/${createdPage.id}/label`,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(
+            page.labels.map((name) => ({ prefix: 'global', name }))
+          ),
+        }
+      );
+      if (!labelRes.ok) {
+        const labelErr = await labelRes.text();
+        console.warn(
+          `Label warning for page ${createdPage.id} (${labelRes.status}): ${labelErr.slice(0, 200)}`
+        );
+      }
+    }
+
+    created.push(page.title);
+  }
+
+  return { created, skipped };
 }

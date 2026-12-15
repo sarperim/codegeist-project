@@ -2,9 +2,10 @@ import Resolver from '@forge/resolver';
 import type {
   CreateFieldResponse,
   ProjectSettings,
+  SeedDemoDocsResponse,
   SettingsPageDataResponse,
 } from '../../shared/types';
-import { listSpaces } from '../services/confluenceService';
+import { listSpaces, seedDemoPages } from '../services/confluenceService';
 import { createAgentContextField, listTextFields } from '../services/jiraApiService';
 import { getProjectSettings, saveProjectSettings } from '../services/kvsService';
 
@@ -52,6 +53,33 @@ resolver.define('createAgentContextField', async (req): Promise<CreateFieldRespo
     fieldId: created.id,
     fieldName: created.name,
     settings: updatedSettings,
+  };
+});
+
+resolver.define('seedDemoDocs', async (req): Promise<SeedDemoDocsResponse> => {
+  const { projectKey, spaceKey } = (req.payload ?? {}) as {
+    projectKey?: string;
+    spaceKey?: string;
+  };
+  if (!projectKey || !spaceKey) {
+    throw new Error('projectKey and spaceKey are required');
+  }
+
+  const trimmedSpace = spaceKey.trim();
+  const normalizedSpace = trimmedSpace.startsWith('~')
+    ? trimmedSpace
+    : trimmedSpace.toUpperCase();
+
+  const { created, skipped } = await seedDemoPages(normalizedSpace);
+  const current = await getProjectSettings(projectKey);
+  const mergedSpaces = Array.from(new Set([...current.spaces, normalizedSpace]));
+  const settings = await saveProjectSettings(projectKey, { spaces: mergedSpaces });
+
+  return {
+    spaceKey: normalizedSpace,
+    created,
+    skipped,
+    settings,
   };
 });
 

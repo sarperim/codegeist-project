@@ -152,3 +152,10 @@ export interface CreateFieldResponse {
   fieldName: string;
   settings: ProjectSettings;
 }
+
+export interface SeedDemoDocsResponse {
+  spaceKey: string;
+  created: string[];
+  skipped: string[];
+  settings: ProjectSettings;
+}
