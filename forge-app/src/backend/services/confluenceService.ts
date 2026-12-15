@@ -118,7 +118,7 @@ export async function searchCandidatePages(
 ): Promise<ConfluenceCandidate[]> {
   const cql = buildCqlQuery(settings.spaces, settings.labels, options?.query);
   const limit = Math.min(options?.limit ?? MAX_CANDIDATES, MAX_CANDIDATES);
-  const client = options?.useUserContext ? api.asUser() : api.asApp();
+  const client = api.asApp();
 
   const res = await client.requestConfluence(
     route`/wiki/rest/api/content/search?cql=${cql}&expand=body.storage,metadata.labels,space,version&limit=${limit}`
@@ -147,9 +147,9 @@ export async function searchCandidatePages(
 
 export async function getPageById(
   pageId: string,
-  useUserContext = false
+  _useUserContext = false
 ): Promise<ConfluenceCandidate | null> {
-  const client = useUserContext ? api.asUser() : api.asApp();
+  const client = api.asApp();
   const res = await client.requestConfluence(
     route`/wiki/rest/api/content/${pageId}?expand=body.storage,metadata.labels,space,version`
   );
@@ -167,27 +167,49 @@ export async function getPageById(
 }
 
 export async function listSpaces(
-  useUserContext = true
+  _useUserContext = false
 ): Promise<Array<{ key: string; name: string }>> {
-  const client = useUserContext ? api.asUser() : api.asApp();
-  const res = await client.requestConfluence(
-    route`/wiki/rest/api/space?status=current&limit=50`
-  );
-  if (!res.ok) {
+  try {
+    const client = api.asApp();
+    const res = await client.requestConfluence(
+      route`/wiki/rest/api/space?status=current&limit=50`
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        results?: Array<{ key?: string; name?: string }>;
+      };
+      return (data.results ?? [])
+        .filter((s): s is { key: string; name: string } => Boolean(s.key && s.name))
+        .map((s) => ({ key: s.key, name: s.name }));
+    }
+
+    const errText = await res.text();
+    console.warn(`Confluence v1 listSpaces failed (${res.status}): ${errText.slice(0, 200)}`);
+
+    const v2Res = await client.requestConfluence(
+      route`/wiki/api/v2/spaces?limit=50`
+    );
+    if (!v2Res.ok) {
+      const v2Err = await v2Res.text();
+      console.warn(`Confluence v2 listSpaces failed (${v2Res.status}): ${v2Err.slice(0, 200)}`);
+      return [];
+    }
+    const v2Data = (await v2Res.json()) as {
+      results?: Array<{ key?: string; name?: string }>;
+    };
+    return (v2Data.results ?? [])
+      .filter((s): s is { key: string; name: string } => Boolean(s.key && s.name))
+      .map((s) => ({ key: s.key, name: s.name }));
+  } catch (err) {
+    console.warn('Confluence listSpaces error:', err);
     return [];
   }
-  const data = (await res.json()) as {
-    results?: Array<{ key?: string; name?: string }>;
-  };
-  return (data.results ?? [])
-    .filter((s): s is { key: string; name: string } => Boolean(s.key && s.name))
-    .map((s) => ({ key: s.key, name: s.name }));
 }
 
 export async function seedDemoPages(
   spaceKey: string
 ): Promise<{ created: string[]; skipped: string[] }> {
-  const client = api.asUser();
+  const client = api.asApp();
   const created: string[] = [];
   const skipped: string[] = [];
 

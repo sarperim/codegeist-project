@@ -43,9 +43,9 @@ export function extractTextFromAdf(node: unknown): string {
 
 export async function getIssue(
   issueKey: string,
-  useUserContext = false
+  _useUserContext = false
 ): Promise<JiraIssueData> {
-  const client = useUserContext ? api.asUser() : api.asApp();
+  const client = api.asApp();
   const res = await client.requestJira(
     route`/rest/api/3/issue/${issueKey}?fields=summary,description,labels,components,project`
   );
@@ -241,32 +241,39 @@ export async function upsertManagedComment(
 }
 
 export async function listTextFields(): Promise<Array<{ id: string; name: string }>> {
-  const res = await api.asUser().requestJira(route`/rest/api/3/field`);
-  if (!res.ok) {
+  try {
+    const res = await api.asApp().requestJira(route`/rest/api/3/field`);
+    if (!res.ok) {
+      const errText = await res.text();
+      console.warn(`Jira listTextFields failed (${res.status}): ${errText.slice(0, 200)}`);
+      return [];
+    }
+    const fields = (await res.json()) as Array<{
+      id?: string;
+      name?: string;
+      custom?: boolean;
+      schema?: { type?: string; custom?: string };
+    }>;
+
+    return fields
+      .filter(
+        (f) =>
+          f.custom &&
+          f.id &&
+          f.name &&
+          (f.schema?.type === 'string' ||
+            f.schema?.custom?.includes('textarea') ||
+            f.schema?.custom?.includes('textfield'))
+      )
+      .map((f) => ({ id: f.id as string, name: f.name as string }));
+  } catch (err) {
+    console.warn('Jira listTextFields error:', err);
     return [];
   }
-  const fields = (await res.json()) as Array<{
-    id?: string;
-    name?: string;
-    custom?: boolean;
-    schema?: { type?: string; custom?: string };
-  }>;
-
-  return fields
-    .filter(
-      (f) =>
-        f.custom &&
-        f.id &&
-        f.name &&
-        (f.schema?.type === 'string' ||
-          f.schema?.custom?.includes('textarea') ||
-          f.schema?.custom?.includes('textfield'))
-    )
-    .map((f) => ({ id: f.id as string, name: f.name as string }));
 }
 
 export async function createAgentContextField(): Promise<{ id: string; name: string }> {
-  const res = await api.asUser().requestJira(route`/rest/api/3/field`, {
+  const res = await api.asApp().requestJira(route`/rest/api/3/field`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

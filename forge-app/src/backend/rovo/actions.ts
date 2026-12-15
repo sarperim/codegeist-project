@@ -119,7 +119,7 @@ export async function rovoFindSpecs(payload: {
   const settings = await getProjectSettings(projectKey);
   const candidates = await searchCandidatePages(settings, {
     query: payload?.query,
-    useUserContext: true,
+    useUserContext: false,
     limit: 15,
   });
 
@@ -145,7 +145,7 @@ export async function rovoGetState(payload: { issueKey?: string }) {
   }
 
   const [issue, state] = await Promise.all([
-    getIssue(issueKey, true),
+    getIssue(issueKey, false),
     getIssueState(issueKey),
   ]);
   const settings = await getProjectSettings(issue.projectKey);
@@ -208,7 +208,7 @@ async function ensureIssueState(issueKey: string): Promise<IssueSpecState> {
   }
   const result = await scanIssue(issueKey, undefined, {
     force: true,
-    useUserContext: true,
+    useUserContext: false,
   });
   return result.state;
 }

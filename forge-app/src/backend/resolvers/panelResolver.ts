@@ -26,7 +26,7 @@ resolver.define('getIssueState', async (req): Promise<PanelStateResponse> => {
   // Lazy initial scan on first panel open
   const result = await scanIssue(issueKey, resolvedProject, {
     force: true,
-    useUserContext: true,
+    useUserContext: false,
   });
   return { state: result.state, settings: result.settings };
 });
@@ -42,7 +42,7 @@ resolver.define('rescanIssue', async (req): Promise<PanelStateResponse> => {
 
   const result = await scanIssue(issueKey, projectKey, {
     force: true,
-    useUserContext: true,
+    useUserContext: false,
     preserveRovo: false,
   });
   return { state: result.state, settings: result.settings };
@@ -75,7 +75,7 @@ resolver.define('searchDocs', async (req): Promise<SearchDocsResponse> => {
   const settings = await getProjectSettings(projectKey);
   const candidates = await searchCandidatePages(settings, {
     query: query?.trim() || undefined,
-    useUserContext: true,
+    useUserContext: false,
     limit: 15,
   });
 

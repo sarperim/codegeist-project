@@ -19,8 +19,8 @@ resolver.define('getProjectSettings', async (req): Promise<SettingsPageDataRespo
 
   const [settings, spaces, textFields] = await Promise.all([
     getProjectSettings(projectKey),
-    listSpaces(true),
-    listTextFields(),
+    listSpaces(false).catch(() => []),
+    listTextFields().catch(() => []),
   ]);
 
   return { settings, spaces, textFields };
