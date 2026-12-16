@@ -1,5 +1,9 @@
 import api, { route } from '@forge/api';
-import { MANAGED_MARKER, REMOTELINK_PREFIX } from '../../shared/constants';
+import {
+  LEGACY_MANAGED_MARKER,
+  MANAGED_MARKER,
+  REMOTELINK_PREFIX,
+} from '../../shared/constants';
 import { markdownToAdf } from '../../shared/formatting';
 import type {
   JiraIssueData,
@@ -207,9 +211,10 @@ export async function upsertManagedComment(
     );
     if (listRes.ok) {
       const data = (await listRes.json()) as { comments?: RawComment[] };
-      const existing = (data.comments ?? []).find((c) =>
-        extractTextFromAdf(c.body).includes(MANAGED_MARKER)
-      );
+      const existing = (data.comments ?? []).find((c) => {
+        const text = extractTextFromAdf(c.body);
+        return text.includes(MANAGED_MARKER) || text.includes(LEGACY_MANAGED_MARKER);
+      });
       if (existing) {
         targetCommentId = existing.id;
       }

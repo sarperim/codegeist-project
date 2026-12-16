@@ -155,10 +155,12 @@ const IssuePanelApp: React.FC = () => {
           </SectionMessage>
         )}
 
-        <Inline spread="space-between" alignBlock="center">
+        <Stack space="space.075">
           <Inline space="space.075" alignBlock="center">
             <Text>
-              <Strong>{`${allDocs.length} Linked Spec(s)`}</Strong>
+              <Strong>
+                {`${allDocs.length} Linked ${allDocs.length === 1 ? 'Spec' : 'Specs'}`}
+              </Strong>
             </Text>
             {state && (
               <Lozenge appearance={state.auditLevel === 'ROVO_AUDITED' ? 'new' : 'default'}>
@@ -167,22 +169,44 @@ const IssuePanelApp: React.FC = () => {
             )}
             {state && state.syncedTarget !== 'NONE' && (
               <Lozenge appearance="success">
-                {state.syncedTarget === 'CUSTOM_FIELD'
-                  ? 'Synced: Field'
-                  : state.syncedTarget === 'MANAGED_COMMENT'
-                    ? 'Synced: Comment'
-                    : 'Synced: Links'}
+                {state.syncedTarget === 'CUSTOM_FIELD' ? 'Synced (Field)' : 'Synced'}
               </Lozenge>
             )}
           </Inline>
 
           <Inline space="space.050">
+            {rovoAvailable ? (
+              <Button
+                appearance="primary"
+                isDisabled={busy}
+                onClick={handleRovoAudit}
+              >
+                Rovo Audit
+              </Button>
+            ) : (
+              <Button
+                appearance="primary"
+                isDisabled={busy}
+                onClick={() => runRpcUpdate('rescanIssue', {}, 'Re-scan failed.')}
+              >
+                Re-scan
+              </Button>
+            )}
+            {rovoAvailable && (
+              <Button
+                appearance="default"
+                isDisabled={busy}
+                onClick={() => runRpcUpdate('rescanIssue', {}, 'Re-scan failed.')}
+              >
+                Re-scan
+              </Button>
+            )}
             <Button
               appearance="subtle"
               isDisabled={busy}
               onClick={() => setShowPicker((prev) => !prev)}
             >
-              {showPicker ? 'Close Search' : 'Add Spec'}
+              {showPicker ? 'Close Search' : '+ Spec'}
             </Button>
             <Button
               appearance="subtle"
@@ -197,24 +221,8 @@ const IssuePanelApp: React.FC = () => {
             >
               MCP
             </Button>
-            {rovoAvailable && (
-              <Button
-                appearance="default"
-                isDisabled={busy}
-                onClick={handleRovoAudit}
-              >
-                Rovo Audit
-              </Button>
-            )}
-            <Button
-              appearance="primary"
-              isDisabled={busy}
-              onClick={() => runRpcUpdate('rescanIssue', {}, 'Re-scan failed.')}
-            >
-              Re-scan
-            </Button>
           </Inline>
-        </Inline>
+        </Stack>
 
         {showPicker && resolvedProject && (
           <AddSpecPicker

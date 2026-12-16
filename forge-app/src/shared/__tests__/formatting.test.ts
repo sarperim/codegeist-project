@@ -60,10 +60,12 @@ function buildBaseState(): IssueSpecState {
 }
 
 describe('formatAgentContextMarkdown', () => {
-  it('renders managed marker, active specs, deprecated warnings, conflicts, and checklist', () => {
+  it('renders clean header, active specs, deprecated warnings, conflicts, checklist, and footer without raw HTML comments', () => {
     const md = formatAgentContextMarkdown(buildBaseState());
 
-    expect(md).toContain('<!-- SPECGUARD:MANAGED:v1 -->');
+    expect(md).not.toContain('<!--');
+    expect(md).toContain('# SpecGuard Agent Context');
+    expect(md).toContain('Managed by SpecGuard · Do not edit manually');
     expect(md).toContain('ADR-002: Database Access via Drizzle ORM');
     expect(md).toContain('Confluence Page ID: `12345678`');
     expect(md).toContain('**MUST:** Use Drizzle ORM repositories');
@@ -201,7 +203,7 @@ describe('markdownToAdf', () => {
     expect(adf.content.some((n) => n.type === 'bulletList')).toBe(true);
 
     const serialized = JSON.stringify(adf);
-    expect(serialized).toContain('SPECGUARD:MANAGED:v1');
+    expect(serialized).toContain('Managed by SpecGuard');
     expect(serialized).toContain('"type":"strong"');
     expect(serialized).toContain('"type":"code"');
     expect(serialized).not.toContain('**MUST:**');

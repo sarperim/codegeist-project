@@ -5,8 +5,24 @@ interface DependencyMapProps {
   specs: HubSpecSummary[];
   tickets: HubTicketSummary[];
   selectedPageId: string | null;
+  hasUnfilteredData: boolean;
+  activeFilterLabel: string | null;
+  onResetFilters: () => void;
   onSelectSpec: (pageId: string) => void;
   onOpenTicket: (issueKey: string) => void;
+}
+
+function formatDocType(docType: HubSpecSummary['docType']): string {
+  switch (docType) {
+    case 'BA_SPEC':
+      return 'BA Spec';
+    case 'ARCHITECTURE':
+      return 'Architecture';
+    case 'SECURITY':
+      return 'Security';
+    default:
+      return 'ADR';
+  }
 }
 
 function getDocTypeColor(docType: HubSpecSummary['docType']): string {
@@ -26,6 +42,9 @@ export const DependencyMap: React.FC<DependencyMapProps> = ({
   specs,
   tickets,
   selectedPageId,
+  hasUnfilteredData,
+  activeFilterLabel,
+  onResetFilters,
   onSelectSpec,
   onOpenTicket,
 }) => {
@@ -37,6 +56,26 @@ export const DependencyMap: React.FC<DependencyMapProps> = ({
   const visibleTickets = tickets.slice(0, 12);
 
   if (visibleSpecs.length === 0 || visibleTickets.length === 0) {
+    if (hasUnfilteredData && activeFilterLabel) {
+      return (
+        <div className="sg-empty">
+          <strong>{`No specs or tickets match "${activeFilterLabel}"`}</strong>
+          <span>
+            Adjust the filter chips above or reset filters to view the full dependency
+            graph.
+          </span>
+          <button
+            type="button"
+            className="sg-btn sg-btn-primary"
+            style={{ marginTop: 6 }}
+            onClick={onResetFilters}
+          >
+            Reset Filters
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="sg-empty">
         <strong>Dependency Map is waiting for governed tickets</strong>
@@ -242,7 +281,7 @@ export const DependencyMap: React.FC<DependencyMapProps> = ({
                 fontSize="10.5"
                 fill="var(--ds-text-subtle, #44546F)"
               >
-                {`${spec.docType} · ${spec.affectedTicketKeys.length} ticket(s) · Blast ${spec.blastRadiusScore}`}
+                {`${formatDocType(spec.docType)} · ${spec.affectedTicketKeys.length} ticket(s) · Blast ${spec.blastRadiusScore}`}
               </text>
             </g>
           );

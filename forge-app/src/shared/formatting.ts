@@ -1,4 +1,4 @@
-import { MANAGED_COMMENT_HTML_MARKER } from './constants';
+import { MANAGED_COMMENT_FOOTER } from './constants';
 import {
   getConflictingRuleMapForDoc,
   getEffectiveDocRules,
@@ -88,7 +88,6 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
   }
 
   const lines: string[] = [
-    MANAGED_COMMENT_HTML_MARKER,
     '# SpecGuard Agent Context (Mandatory Engineering Guardrails)',
     '> **Agent Instruction:** Call SpecGuard MCP `get-issue-guardrails` (or fetch the Confluence Page IDs below via Confluence MCP) before writing code. Obey every MUST/MUST NOT rule, and call `submit-compliance-report` with file-path evidence when finished.',
     '',
@@ -195,6 +194,8 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
       lines.push(`- **[${check.status}]** ${check.ruleText} — *Evidence:* ${check.evidence}`);
     }
   }
+
+  lines.push('', MANAGED_COMMENT_FOOTER);
 
   return lines.join('\n');
 }
