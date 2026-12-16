@@ -1,18 +1,24 @@
 import { MAX_ROVO_EXCERPT_CHARS } from '../../shared/constants';
-import { getEffectiveDocRules } from '../../shared/rules';
+import { getEffectiveDocRules, makeRuleKey } from '../../shared/rules';
 import type {
+  ComplianceCheckResult,
   ConflictAlert,
   IssueSpecState,
   MatchedDocResult,
   McpChecklistResponse,
   McpGuardrailsResponse,
   McpSearchSpecsResponse,
+  McpSubmitComplianceResponse,
 } from '../../shared/types';
 import { searchCandidatePages } from '../services/confluenceService';
 import { getIssue } from '../services/jiraApiService';
 import { getIssueState, getProjectSettings } from '../services/kvsService';
 import { evaluateSingleCandidate, scoreCandidates } from '../services/scoringService';
-import { applyRovoAudit, scanIssue } from '../services/specOrchestrator';
+import {
+  applyRovoAudit,
+  scanIssue,
+  submitComplianceReport,
+} from '../services/specOrchestrator';
 
 function parseJsonInput<T>(value: unknown, fallback: T): T {
   if (typeof value === 'string') {
@@ -39,20 +45,31 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
   const waivedRules: McpGuardrailsResponse['waivedRules'] = [];
   const activeSpecs = activeDocs.map((d) => {
     const eff = getEffectiveDocRules(d, state.disabledRules);
+    const pageWaivers = state.ruleWaivers?.[d.pageId] ?? [];
     for (const text of eff.waivedMust) {
+      const key = makeRuleKey('MUST', text);
+      const audit = pageWaivers.find((w) => w.ruleKey === key);
       waivedRules.push({
         pageId: d.pageId,
         docTitle: d.title,
         ruleType: 'MUST',
         text,
+        reason: audit?.reason,
+        waivedBy: audit?.waivedByName ?? audit?.waivedByAccountId,
+        waivedAt: audit?.waivedAt,
       });
     }
     for (const text of eff.waivedMustNot) {
+      const key = makeRuleKey('MUST_NOT', text);
+      const audit = pageWaivers.find((w) => w.ruleKey === key);
       waivedRules.push({
         pageId: d.pageId,
         docTitle: d.title,
         ruleType: 'MUST_NOT',
         text,
+        reason: audit?.reason,
+        waivedBy: audit?.waivedByName ?? audit?.waivedByAccountId,
+        waivedAt: audit?.waivedAt,
       });
     }
     return {
@@ -91,7 +108,7 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
   const hasHighConflict = state.conflicts.some((c) => c.severity === 'HIGH');
   const instruction = hasHighConflict
     ? 'BLOCKING CONFLICT DETECTED: Stop and ask the developer to resolve the conflicting ADRs before writing code. Still fetch the Confluence Page IDs below for context.'
-    : 'Fetch every Confluence Page ID listed in activeSpecs via Confluence MCP before writing code, obey all MUST/MUST NOT rules (plus customRules, ignoring waivedRules), and call get-compliance-checklist to self-verify your diff.';
+    : 'Fetch every Confluence Page ID listed in activeSpecs via Confluence MCP before writing code, obey all MUST/MUST NOT rules (plus customRules, ignoring waivedRules), and call submit-compliance-report with file-path evidence when finished.';
 
   return {
     issueKey: state.issueKey,
@@ -102,6 +119,7 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
     staleSpecs,
     warnings,
     conflicts: state.conflicts,
+    latestComplianceReport: state.latestComplianceReport,
     instruction,
   };
 }
@@ -334,4 +352,59 @@ export async function mcpGetChecklist(payload: {
   }
   const state = await ensureIssueState(issueKey);
   return buildMcpChecklistResponse(state);
+}
+
+export function normalizeComplianceChecks(raw: unknown): ComplianceCheckResult[] {
+  const parsed = parseJsonInput<unknown[]>(raw, []);
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+  return parsed
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => {
+      const rawStatus = String(item.status ?? 'PASS').toUpperCase();
+      const status: ComplianceCheckResult['status'] =
+        rawStatus === 'FAIL'
+          ? 'FAIL'
+          : rawStatus === 'WAIVED'
+            ? 'WAIVED'
+            : 'PASS';
+      return {
+        ruleText: String(item.ruleText ?? item.requirement ?? 'Rule check').trim(),
+        status,
+        evidence:
+          String(item.evidence ?? item.reasoning ?? 'Verified in implementation').trim(),
+      };
+    })
+    .filter((c) => c.ruleText.length > 0);
+}
+
+export async function mcpSubmitComplianceReport(payload: {
+  issueKey?: string;
+  agentName?: string;
+  summary?: string;
+  checks?: unknown;
+  checksJson?: unknown;
+}): Promise<McpSubmitComplianceResponse> {
+  const issueKey = (payload?.issueKey ?? '').trim().toUpperCase();
+  if (!issueKey) {
+    throw new Error('issueKey is required');
+  }
+
+  const checks = normalizeComplianceChecks(payload?.checks ?? payload?.checksJson);
+  if (checks.length === 0) {
+    throw new Error('checksJson must be a non-empty JSON array of { ruleText, status, evidence }.');
+  }
+
+  const saved = await submitComplianceReport(issueKey, {
+    agentName: payload?.agentName,
+    summary: payload?.summary,
+    checks,
+  });
+
+  return {
+    issueKey: saved.issueKey,
+    report: saved.latestComplianceReport!,
+    syncedTarget: saved.syncedTarget,
+  };
 }

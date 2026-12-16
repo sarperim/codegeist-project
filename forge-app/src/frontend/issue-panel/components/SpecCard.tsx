@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   Button,
@@ -9,6 +9,7 @@ import {
   Stack,
   Strong,
   Text,
+  Textfield,
   xcss,
 } from '@forge/react';
 import {
@@ -17,13 +18,18 @@ import {
   isRuleDisabled,
   makeRuleKey,
 } from '../../../shared/rules';
-import type { ConflictAlert, MatchedDocResult } from '../../../shared/types';
+import type {
+  ConflictAlert,
+  MatchedDocResult,
+  RuleWaiverRecord,
+} from '../../../shared/types';
 
 interface SpecCardProps {
   doc: MatchedDocResult;
   conflicts: ConflictAlert[];
   docTitlesById: Record<string, string>;
   disabledRules?: Record<string, string[]>;
+  ruleWaivers?: Record<string, RuleWaiverRecord[]>;
   expanded: boolean;
   busy: boolean;
   onToggleExpand: (pageId: string) => void;
@@ -31,7 +37,8 @@ interface SpecCardProps {
     pageId: string,
     ruleType: 'MUST' | 'MUST_NOT',
     ruleText: string,
-    enabled: boolean
+    enabled: boolean,
+    reason?: string
   ) => void;
   onRemove: (pageId: string) => void;
 }
@@ -93,12 +100,20 @@ export const SpecCard: React.FC<SpecCardProps> = ({
   conflicts,
   docTitlesById,
   disabledRules,
+  ruleWaivers,
   expanded,
   busy,
   onToggleExpand,
   onToggleRule,
   onRemove,
 }) => {
+  const [pendingWaiver, setPendingWaiver] = useState<{
+    ruleType: 'MUST' | 'MUST_NOT';
+    ruleText: string;
+    key: string;
+  } | null>(null);
+  const [waiverReason, setWaiverReason] = useState('');
+
   const eff = getEffectiveDocRules(doc, disabledRules);
   const totalRules = doc.mustRules.length + doc.mustNotRules.length;
   const activeRules = eff.activeMust.length + eff.activeMustNot.length;
@@ -117,16 +132,31 @@ export const SpecCard: React.FC<SpecCardProps> = ({
     conflicts,
     disabledRules
   );
+  const pageWaivers = ruleWaivers?.[doc.pageId] ?? [];
 
   const renderRuleRow = (
     ruleType: 'MUST' | 'MUST_NOT',
     rule: string,
     idx: number
   ): React.ReactElement => {
+    const ruleKey = makeRuleKey(ruleType, rule);
     const checked = !isRuleDisabled(disabledRules, doc.pageId, ruleType, rule);
-    const matchingConflicts = checked
-      ? conflictedRuleMap.get(makeRuleKey(ruleType, rule))
+    const waiverRecord = !checked
+      ? pageWaivers.find((w) => w.ruleKey === ruleKey)
       : undefined;
+    const isPendingThis = pendingWaiver?.key === ruleKey;
+    const matchingConflicts = checked ? conflictedRuleMap.get(ruleKey) : undefined;
+
+    const handleCheckboxChange = (nextChecked: boolean): void => {
+      if (nextChecked) {
+        setPendingWaiver(null);
+        setWaiverReason('');
+        onToggleRule(doc.pageId, ruleType, rule, true);
+      } else {
+        setPendingWaiver({ ruleType, ruleText: rule, key: ruleKey });
+        setWaiverReason('');
+      }
+    };
 
     const checkbox = (
       <Checkbox
@@ -134,14 +164,72 @@ export const SpecCard: React.FC<SpecCardProps> = ({
         label={rule}
         isChecked={checked}
         isDisabled={busy}
-        onChange={(e) =>
-          onToggleRule(doc.pageId, ruleType, rule, Boolean(e.target?.checked))
-        }
+        onChange={(e) => handleCheckboxChange(Boolean(e.target?.checked))}
       />
     );
 
+    const waiverPrompt = isPendingThis ? (
+      <Box padding="space.075">
+        <Stack space="space.050">
+          <Text>
+            <Strong>Waiver Reason Required (recorded in ticket audit trail):</Strong>
+          </Text>
+          <Textfield
+            name={`waiver-reason-${idx}`}
+            placeholder="e.g. Webhooks are exempt from GraphQL-only gateway per ADR-003"
+            value={waiverReason}
+            onChange={(e) => setWaiverReason(String(e.target?.value ?? ''))}
+          />
+          <Inline space="space.075">
+            <Button
+              appearance="primary"
+              isDisabled={busy || !waiverReason.trim()}
+              onClick={() => {
+                onToggleRule(
+                  doc.pageId,
+                  ruleType,
+                  rule,
+                  false,
+                  waiverReason.trim()
+                );
+                setPendingWaiver(null);
+                setWaiverReason('');
+              }}
+            >
+              Confirm Waiver
+            </Button>
+            <Button
+              appearance="subtle"
+              isDisabled={busy}
+              onClick={() => {
+                setPendingWaiver(null);
+                setWaiverReason('');
+              }}
+            >
+              Cancel
+            </Button>
+          </Inline>
+        </Stack>
+      </Box>
+    ) : null;
+
+    const waiverAuditLine = waiverRecord ? (
+      <Text>
+        {`Waived by ${waiverRecord.waivedByName ?? waiverRecord.waivedByAccountId} · ${waiverRecord.waivedAt.slice(0, 10)} · "${waiverRecord.reason}"`}
+      </Text>
+    ) : null;
+
     if (!matchingConflicts || matchingConflicts.length === 0) {
-      return checkbox;
+      if (!waiverPrompt && !waiverAuditLine) {
+        return checkbox;
+      }
+      return (
+        <Stack key={`${ruleType}-${idx}`} space="space.050">
+          {checkbox}
+          {waiverPrompt}
+          {waiverAuditLine}
+        </Stack>
+      );
     }
 
     const otherTitles = Array.from(
@@ -167,6 +255,7 @@ export const SpecCard: React.FC<SpecCardProps> = ({
             <Text>{conflictNote}</Text>
           </Inline>
           {checkbox}
+          {waiverPrompt}
         </Stack>
       </Box>
     );
@@ -197,7 +286,7 @@ export const SpecCard: React.FC<SpecCardProps> = ({
             )}
             {isStale && (
               <Lozenge appearance="moved">
-                {`v${doc.pageVersion} → v${doc.latestPageVersion}`}
+                {`Spec Drift: v${doc.pageVersion} → v${doc.latestPageVersion}`}
               </Lozenge>
             )}
           </Inline>

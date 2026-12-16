@@ -66,21 +66,31 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
   );
   const enabledCustomRules = (state.customRules ?? []).filter((r) => r.enabled);
 
-  const waivedEntries: Array<{ title: string; ruleType: 'MUST' | 'MUST_NOT'; text: string }> = [];
+  const waivedEntries: Array<{
+    pageId: string;
+    title: string;
+    ruleType: 'MUST' | 'MUST_NOT';
+    text: string;
+  }> = [];
   for (const doc of activeDocs) {
     const eff = getEffectiveDocRules(doc, state.disabledRules);
     for (const r of eff.waivedMust) {
-      waivedEntries.push({ title: doc.title, ruleType: 'MUST', text: r });
+      waivedEntries.push({ pageId: doc.pageId, title: doc.title, ruleType: 'MUST', text: r });
     }
     for (const r of eff.waivedMustNot) {
-      waivedEntries.push({ title: doc.title, ruleType: 'MUST_NOT', text: r });
+      waivedEntries.push({
+        pageId: doc.pageId,
+        title: doc.title,
+        ruleType: 'MUST_NOT',
+        text: r,
+      });
     }
   }
 
   const lines: string[] = [
     MANAGED_COMMENT_HTML_MARKER,
     '# SpecGuard Agent Context (Mandatory Engineering Guardrails)',
-    '> **Agent Instruction:** Call SpecGuard MCP `get-issue-guardrails` (or fetch the Confluence Page IDs below via Confluence MCP) before writing code. Obey every MUST/MUST NOT rule and report the verification checklist in your final summary.',
+    '> **Agent Instruction:** Call SpecGuard MCP `get-issue-guardrails` (or fetch the Confluence Page IDs below via Confluence MCP) before writing code. Obey every MUST/MUST NOT rule, and call `submit-compliance-report` with file-path evidence when finished.',
     '',
     '## Linked Specifications',
   ];
@@ -105,7 +115,18 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
     lines.push('', '### Waived Rules (Ticket Exceptions)');
     for (const entry of waivedEntries) {
       const label = entry.ruleType === 'MUST' ? 'MUST' : 'MUST NOT';
-      lines.push(`- *Waived (${entry.title}):* ${label} ${entry.text}`);
+      const ruleKey = makeRuleKey(entry.ruleType, entry.text);
+      const waiver = (state.ruleWaivers?.[entry.pageId] ?? []).find(
+        (w) => w.ruleKey === ruleKey
+      );
+      if (waiver) {
+        const actor = waiver.waivedByName ?? waiver.waivedByAccountId;
+        lines.push(
+          `- *Waived (${entry.title}):* ${label} ${entry.text} — *By ${actor} on ${waiver.waivedAt.slice(0, 10)}; Reason:* ${waiver.reason}`
+        );
+      } else {
+        lines.push(`- *Waived (${entry.title}):* ${label} ${entry.text}`);
+      }
     }
   }
 
@@ -124,7 +145,7 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
     }
     for (const doc of staleDocs) {
       lines.push(
-        `- **[STALE SPEC]** \`${doc.title}\` (Page ID: \`${doc.pageId}\`) was updated in Confluence (\`v${doc.pageVersion}\` -> \`v${doc.latestPageVersion}\`). Re-scan before coding.`
+        `- **[STALE SPEC]** (Spec Drift Detected) \`${doc.title}\` (Page ID: \`${doc.pageId}\`) was updated in Confluence (\`v${doc.pageVersion}\` -> \`v${doc.latestPageVersion}\`). Re-scan before coding.`
       );
     }
     for (const conflict of state.conflicts) {
@@ -160,6 +181,19 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
 
   if (pageIds.length === 0 && seenChecks.size === 0) {
     lines.push('- [ ] Confirmed no active SpecGuard constraints apply to this ticket');
+  }
+
+  if (state.latestComplianceReport) {
+    const rep = state.latestComplianceReport;
+    lines.push(
+      '',
+      '## Latest Agent Compliance Report',
+      `- **Status:** \`${rep.overallStatus}\` | **Agent:** ${rep.agentName} | **Date:** ${rep.submittedAt.slice(0, 10)} | **Counts:** ${rep.passCount} PASS, ${rep.failCount} FAIL, ${rep.waivedCount} WAIVED`,
+      `- **Summary:** ${rep.summary}`
+    );
+    for (const check of rep.checks) {
+      lines.push(`- **[${check.status}]** ${check.ruleText} — *Evidence:* ${check.evidence}`);
+    }
   }
 
   return lines.join('\n');

@@ -144,6 +144,48 @@ describe('formatAgentContextMarkdown', () => {
     expect(md).toContain('**MUST:** Use Drizzle ORM repositories in src/db/repositories/.');
     expect(md).not.toContain('**[CONFLICT]** Use Drizzle ORM');
   });
+
+  it('renders auditable waiver details and latest agent compliance report', () => {
+    const state = buildBaseState();
+    const ruleText = 'Use Drizzle ORM repositories in src/db/repositories/ for all SQL queries.';
+    const ruleKey = makeRuleKey('MUST', ruleText);
+    state.disabledRules = { '12345678': [ruleKey] };
+    state.ruleWaivers = {
+      '12345678': [
+        {
+          ruleKey,
+          ruleType: 'MUST',
+          ruleText,
+          reason: 'Temporary exemption for read-only reporting query.',
+          waivedByAccountId: 'acc-9',
+          waivedByName: 'Sarp',
+          waivedAt: '2026-12-16T03:00:00.000Z',
+        },
+      ],
+    };
+    state.latestComplianceReport = {
+      agentName: 'Cursor',
+      submittedAt: '2026-12-16T03:05:00.000Z',
+      summary: 'Implemented webhook handler cleanly.',
+      overallStatus: 'PASSED',
+      passCount: 1,
+      failCount: 0,
+      waivedCount: 1,
+      checks: [
+        {
+          ruleText: 'Import Prisma Client or write raw interpolated SQL.',
+          status: 'PASS',
+          evidence: 'No Prisma imports in src/server.ts',
+        },
+      ],
+    };
+
+    const md = formatAgentContextMarkdown(state);
+    expect(md).toContain('By Sarp on 2026-12-16; Reason:* Temporary exemption for read-only reporting query.');
+    expect(md).toContain('## Latest Agent Compliance Report');
+    expect(md).toContain('**Status:** `PASSED` | **Agent:** Cursor');
+    expect(md).toContain('**[PASS]** Import Prisma Client or write raw interpolated SQL.');
+  });
 });
 
 describe('markdownToAdf', () => {

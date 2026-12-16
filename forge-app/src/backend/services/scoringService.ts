@@ -45,18 +45,33 @@ export function tokenize(text: string): string[] {
 
 export function classifyDocType(title: string, labels: string[]): DocType {
   const lowerLabels = labels.map((l) => l.toLowerCase());
-  if (lowerLabels.includes('security') || /\bsecurity\b/i.test(title)) {
+  if (
+    lowerLabels.includes('security') ||
+    lowerLabels.includes('security-policy') ||
+    lowerLabels.includes('compliance') ||
+    lowerLabels.includes('soc2') ||
+    lowerLabels.includes('privacy') ||
+    /\b(security|compliance|privacy)\b/i.test(title)
+  ) {
     return 'SECURITY';
   }
   if (
     lowerLabels.includes('ba-spec') ||
     lowerLabels.includes('ba') ||
+    lowerLabels.includes('prd') ||
+    lowerLabels.includes('functional-spec') ||
     lowerLabels.includes('requirements') ||
-    /^BA[-_\s]?\d+/i.test(title)
+    lowerLabels.includes('acceptance-criteria') ||
+    /^(BA|PRD)[-_\s]?\d+/i.test(title) ||
+    /\b(prd|functional spec)\b/i.test(title)
   ) {
     return 'BA_SPEC';
   }
-  if (lowerLabels.includes('adr') || /^ADR[-_\s]?\d+/i.test(title)) {
+  if (
+    lowerLabels.includes('adr') ||
+    lowerLabels.includes('rfc') ||
+    /^(ADR|RFC)[-_\s]?\d+/i.test(title)
+  ) {
     return 'ADR';
   }
   return 'ARCHITECTURE';

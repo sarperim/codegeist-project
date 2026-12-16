@@ -1,4 +1,59 @@
-export const DEFAULT_LABELS: string[] = ['adr', 'ba-spec', 'architecture'];
+export const DEFAULT_LABELS: string[] = [
+  'adr',
+  'rfc',
+  'prd',
+  'ba-spec',
+  'architecture',
+  'design-doc',
+  'security-policy',
+];
+
+export interface LabelPreset {
+  id: string;
+  label: string;
+  labels: string[];
+}
+
+export const LABEL_PRESETS: LabelPreset[] = [
+  {
+    id: 'all',
+    label: 'All Engineering & Product (Default)',
+    labels: [
+      'adr',
+      'rfc',
+      'prd',
+      'ba-spec',
+      'architecture',
+      'design-doc',
+      'security-policy',
+    ],
+  },
+  {
+    id: 'software',
+    label: 'Software Engineering',
+    labels: ['adr', 'rfc', 'design-doc', 'architecture', 'tech-spec'],
+  },
+  {
+    id: 'product',
+    label: 'Product & BA',
+    labels: [
+      'prd',
+      'ba-spec',
+      'functional-spec',
+      'requirements',
+      'acceptance-criteria',
+    ],
+  },
+  {
+    id: 'security',
+    label: 'Security & Compliance',
+    labels: ['security-policy', 'compliance', 'audit', 'soc2', 'privacy'],
+  },
+];
+
+export const SPECGUARD_MCP_URL =
+  'https://mcp.atlassian.com/forge/287a1a84-bf5e-4270-a482-bfdb508bed49';
+export const ATLASSIAN_MCP_URL = 'https://mcp.atlassian.com/v2/mcp';
 export const DEFAULT_MIN_CONFIDENCE = 45;
 export const DEFAULT_AUTO_SYNC = true;
 export const DEFAULT_COMMENT_FALLBACK = true;

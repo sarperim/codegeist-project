@@ -7,6 +7,7 @@ import type {
   SearchDocsResponse,
 } from '../../shared/types';
 import { searchCandidatePages } from '../services/confluenceService';
+import { getJiraUserDisplayName } from '../services/jiraApiService';
 import { getIssueState, getProjectSettings } from '../services/kvsService';
 import { classifyDocType, detectLifecycleStatus } from '../services/scoringService';
 import {
@@ -138,7 +139,7 @@ resolver.define('pinDoc', async (req): Promise<PanelStateResponse> => {
 });
 
 resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey, pageId, ruleType, ruleText, enabled } = (req.payload ??
+  const { issueKey, projectKey, pageId, ruleType, ruleText, enabled, reason } = (req.payload ??
     {}) as {
     issueKey?: string;
     projectKey?: string;
@@ -146,10 +147,15 @@ resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
     ruleType?: 'MUST' | 'MUST_NOT';
     ruleText?: string;
     enabled?: boolean;
+    reason?: string;
   };
   if (!issueKey || !pageId || !ruleType || !ruleText || typeof enabled !== 'boolean') {
     throw new Error('issueKey, pageId, ruleType, ruleText, and enabled are required');
   }
+
+  const accountId = (req.context as { accountId?: string } | undefined)?.accountId;
+  const displayName =
+    !enabled && accountId ? await getJiraUserDisplayName(accountId) : undefined;
 
   const state = await toggleIssueRule(
     issueKey,
@@ -157,7 +163,8 @@ resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
     pageId,
     ruleType,
     ruleText,
-    enabled
+    enabled,
+    { reason, accountId, displayName }
   );
   const settings = await getProjectSettings(state.projectKey);
   return buildPanelResponse(state, settings);

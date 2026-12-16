@@ -156,4 +156,11 @@ describe('scoringService', () => {
     expect(ids).toContain('5');
     expect(ids).not.toContain('6');
   });
+
+  it('classifies RFC, PRD, Design Doc, and Security Policy terminologies accurately', () => {
+    expect(classifyDocType('RFC-012: Event Bus Partitioning', ['rfc'])).toBe('ADR');
+    expect(classifyDocType('PRD-007: Self-Serve Billing Portal', ['prd'])).toBe('BA_SPEC');
+    expect(classifyDocType('Design Doc: Webhook Retry Queue', ['design-doc'])).toBe('ARCHITECTURE');
+    expect(classifyDocType('SOC2 Audit Logging Standard', ['security-policy'])).toBe('SECURITY');
+  });
 });

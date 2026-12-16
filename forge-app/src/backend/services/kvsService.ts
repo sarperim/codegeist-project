@@ -8,7 +8,13 @@ import {
   MAX_RULE_LENGTH,
   MAX_RULES_PER_DOC,
 } from '../../shared/constants';
-import type { IssueSpecState, MatchedDocResult, ProjectSettings } from '../../shared/types';
+import type {
+  ComplianceReport,
+  IssueSpecState,
+  MatchedDocResult,
+  ProjectSettings,
+  RuleWaiverRecord,
+} from '../../shared/types';
 
 function settingsKey(projectKey: string): string {
   return `settings:${projectKey.toUpperCase()}`;
@@ -159,6 +165,59 @@ export async function saveIssueState(
         }))
     : [];
 
+  const sanitizedWaivers: Record<string, RuleWaiverRecord[]> = {};
+  if (state.ruleWaivers) {
+    for (const [pageId, records] of Object.entries(state.ruleWaivers)) {
+      if (!Array.isArray(records) || records.length === 0) continue;
+      const clean = records
+        .filter((r) => r && r.ruleKey && r.ruleText)
+        .map((r) => ({
+          ruleKey: String(r.ruleKey),
+          ruleType: r.ruleType === 'MUST_NOT' ? ('MUST_NOT' as const) : ('MUST' as const),
+          ruleText: truncateRule(String(r.ruleText)),
+          reason: String(r.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'Ticket exception granted',
+          waivedByAccountId: String(r.waivedByAccountId ?? 'unknown').slice(0, 128),
+          waivedByName: r.waivedByName ? String(r.waivedByName).slice(0, 120) : undefined,
+          waivedAt: String(r.waivedAt ?? new Date().toISOString()),
+        }));
+      if (clean.length > 0) {
+        sanitizedWaivers[pageId] = clean;
+      }
+    }
+  }
+
+  let sanitizedReport: ComplianceReport | undefined;
+  if (state.latestComplianceReport) {
+    const r = state.latestComplianceReport;
+    const checks = Array.isArray(r.checks)
+      ? r.checks.slice(0, 30).map((c) => ({
+          ruleText: truncateRule(String(c.ruleText ?? '')),
+          status:
+            c.status === 'FAIL'
+              ? ('FAIL' as const)
+              : c.status === 'WAIVED'
+                ? ('WAIVED' as const)
+                : ('PASS' as const),
+          evidence: String(c.evidence ?? '').replace(/\s+/g, ' ').trim().slice(0, 300),
+        }))
+      : [];
+    sanitizedReport = {
+      agentName: String(r.agentName ?? 'Coding Agent').slice(0, 80),
+      submittedAt: String(r.submittedAt ?? new Date().toISOString()),
+      summary: String(r.summary ?? '').replace(/\s+/g, ' ').trim().slice(0, 500),
+      overallStatus:
+        r.overallStatus === 'FAILED'
+          ? 'FAILED'
+          : r.overallStatus === 'PARTIAL'
+            ? 'PARTIAL'
+            : 'PASSED',
+      passCount: Number(r.passCount) || 0,
+      failCount: Number(r.failCount) || 0,
+      waivedCount: Number(r.waivedCount) || 0,
+      checks,
+    };
+  }
+
   const sanitized: IssueSpecState = {
     ...state,
     issueKey: issueKey.toUpperCase(),
@@ -170,8 +229,11 @@ export async function saveIssueState(
       Object.keys(sanitizedDisabledRules).length > 0
         ? sanitizedDisabledRules
         : undefined,
+    ruleWaivers:
+      Object.keys(sanitizedWaivers).length > 0 ? sanitizedWaivers : undefined,
     customRules:
       sanitizedCustomRules.length > 0 ? sanitizedCustomRules : undefined,
+    latestComplianceReport: sanitizedReport,
   };
   await kvs.set(issueStateKey(issueKey), sanitized);
   return sanitized;

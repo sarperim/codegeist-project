@@ -404,3 +404,23 @@ export async function seedDemoJiraTickets(projectKey: string): Promise<{
 
   return { created, skipped };
 }
+
+export async function getJiraUserDisplayName(
+  accountId?: string
+): Promise<string | undefined> {
+  if (!accountId) {
+    return undefined;
+  }
+  try {
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/user?accountId=${accountId}`
+    );
+    if (!res.ok) {
+      return undefined;
+    }
+    const data = (await res.json()) as { displayName?: string };
+    return data.displayName || undefined;
+  } catch {
+    return undefined;
+  }
+}

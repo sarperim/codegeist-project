@@ -1,13 +1,15 @@
 import React from 'react';
-import { Button, SectionMessage, Stack, Strong, Text } from '@forge/react';
+import { Button, Inline, SectionMessage, Stack, Strong, Text } from '@forge/react';
 import type { ConflictAlert, MatchedDocResult } from '../../../shared/types';
 
 interface AlertBannerProps {
   docs: MatchedDocResult[];
   conflicts: ConflictAlert[];
   busy: boolean;
+  rovoAvailable: boolean;
   onDismissOutdated: () => void;
   onRescan: () => void;
+  onRovoAudit: () => void;
   onResolveConflict: (conflictId: string) => void;
 }
 
@@ -15,8 +17,10 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({
   docs,
   conflicts,
   busy,
+  rovoAvailable,
   onDismissOutdated,
   onRescan,
+  onRovoAudit,
   onResolveConflict,
 }) => {
   const highConflicts = conflicts.filter((c) => c.severity === 'HIGH');
@@ -85,18 +89,25 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({
 
       {staleDocs.length > 0 && (
         <SectionMessage
-          appearance="information"
-          title="Confluence Spec Updated"
+          appearance="warning"
+          title={`Spec Drift Detected (${staleDocs.length})`}
         >
           <Stack space="space.075">
             {staleDocs.map((doc) => (
               <Text key={doc.pageId}>
-                {`${doc.title} changed in Confluence (v${doc.pageVersion} → v${doc.latestPageVersion}).`}
+                {`${doc.title} was updated in Confluence after approval (v${doc.pageVersion} → v${doc.latestPageVersion}).`}
               </Text>
             ))}
-            <Button appearance="subtle" isDisabled={busy} onClick={onRescan}>
-              Sync Latest Version
-            </Button>
+            <Inline space="space.075">
+              <Button appearance="subtle" isDisabled={busy} onClick={onRescan}>
+                Sync Latest Version
+              </Button>
+              {rovoAvailable && (
+                <Button appearance="subtle" isDisabled={busy} onClick={onRovoAudit}>
+                  Re-Audit with Rovo
+                </Button>
+              )}
+            </Inline>
           </Stack>
         </SectionMessage>
       )}
