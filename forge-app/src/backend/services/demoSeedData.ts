@@ -135,4 +135,40 @@ export const DEMO_SEED_TICKETS: DemoSeedTicket[] = [
 - Remove \`@prisma/client\` imports and raw SQL queries from HTTP controllers.
 - Ensure all subscription, webhook, and audit table operations use parameterized Drizzle query builders.`,
   },
+  {
+    summary: 'Standardize 4xx and 5xx error responses with RFC 7807 Problem Details',
+    labels: ['errors', 'rfc7807', 'problem-details'],
+    scenario: 'RFC 7807 error envelope compliance (ADR-005)',
+    descriptionMarkdown: `Return \`application/problem+json\` responses following RFC 7807 (\`type\`, \`title\`, \`status\`, \`detail\`, \`instance\`) for all 4xx and 5xx HTTP errors.
+
+- Ensure clients and monitoring pipelines receive uniform machine-readable error envelopes.
+- Never leak stack traces, database error messages, or internal secrets in error responses.`,
+  },
+  {
+    summary: 'Add GraphQL schema introspection and RFC 7807 Problem Details for mobile SDK',
+    labels: ['graphql', 'mobile', 'rfc7807'],
+    scenario: 'GraphQL gateway & RFC 7807 compliance (ADR-006, ADR-005)',
+    descriptionMarkdown: `Serve GraphQL queries and mutations on \`/graphql\` with schema introspection for web and mobile client SDKs.
+
+- Format 4xx and 5xx \`application/problem+json\` Problem Details (\`type\`, \`title\`, \`status\`, \`detail\`, \`instance\`).
+- Unify client SDK generation on the single GraphQL gateway.`,
+  },
+  {
+    summary: 'Build idempotent payment provider webhook handler with HMAC-SHA256 verification',
+    labels: ['webhook', 'security', 'billing'],
+    scenario: 'Webhook HMAC & idempotency retry safety (ADR-003, ADR-005)',
+    descriptionMarkdown: `Handle incoming billing provider webhook retries safely with \`X-Signature-256\` HMAC-SHA256 constant-time verification before parsing events.
+
+- Persist \`X-Idempotency-Key\` so duplicate webhook deliveries return \`200 OK\` without returning 500 errors.
+- Return RFC 7807 \`application/problem+json\` error responses on malformed payloads or invalid signatures.`,
+  },
+  {
+    summary: 'Redact customer PII from subscription cancellation audit logs in PostgreSQL',
+    labels: ['compliance', 'audit', 'privacy', 'subscriptions'],
+    scenario: 'Non-PII compliance audit & Drizzle ORM (BA-004, ADR-002)',
+    descriptionMarkdown: `Ensure Finance and Compliance \`audit_events\` records (\`actorId\`, \`action\`, \`subscriptionId\`, \`correlationId\`) are persisted via Drizzle ORM repositories under \`src/db/repositories/\`.
+
+- Keep \`gracePeriodEndsAt\` and \`PENDING_CANCELLATION\` intact without hard-deleting subscriptions.
+- Strip raw PII (customer email, IP address, auth tokens, card PAN) from \`audit_events.metadata\` and application logs.`,
+  },
 ];
