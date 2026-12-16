@@ -1,13 +1,18 @@
 import { getEffectiveDocRules } from '../../shared/rules';
 import type {
+  ConfluenceCandidate,
   ConfluenceMacroResponse,
   HubComplianceAuditItem,
+  HubConflictTriageItem,
   HubOverviewResponse,
+  HubRuleStats,
   HubSpecSummary,
   HubTicketSummary,
+  HubUnlinkedSpec,
   HubWaiverAuditItem,
   IssueSpecState,
 } from '../../shared/types';
+import { classifyDocType, detectLifecycleStatus } from './scoringService';
 
 function hasDocDrift(
   pageVersion?: number,
@@ -23,7 +28,11 @@ function hasDocDrift(
  */
 export function buildHubOverview(
   states: IssueSpecState[],
-  projectKeyFilter?: string
+  projectKeyFilter?: string,
+  options?: {
+    issueSummaries?: Record<string, string>;
+    catalogCandidates?: ConfluenceCandidate[];
+  }
 ): HubOverviewResponse {
   const normalizedFilter = projectKeyFilter?.trim().toUpperCase() || undefined;
   const projects = Array.from(
@@ -45,10 +54,17 @@ export function buildHubOverview(
   >();
 
   const tickets: HubTicketSummary[] = [];
+  const conflictQueue: HubConflictTriageItem[] = [];
   const waivers: HubWaiverAuditItem[] = [];
   const complianceReports: HubComplianceAuditItem[] = [];
+  let activeRulesEnforced = 0;
+  let waivedRulesCount = 0;
+  let customRulesCount = 0;
+  let agentChecksPassed = 0;
 
   for (const state of filteredStates) {
+    const issueSummary =
+      state.issueSummary ?? options?.issueSummaries?.[state.issueKey];
     const highConflicts = state.conflicts.filter((c) => c.severity === 'HIGH');
     const conflictPageIds = Array.from(
       new Set(highConflicts.flatMap((c) => c.pageIds))
@@ -56,10 +72,21 @@ export function buildHubOverview(
     const conflictPageSet = new Set(conflictPageIds);
     const driftPageIds: string[] = [];
     let waivedRuleCount = 0;
+    const docTitlesById = new Map(state.docs.map((d) => [d.pageId, d.title]));
+
+    const enabledCustom = (state.customRules ?? []).filter((r) => r.enabled);
+    customRulesCount += enabledCustom.length;
+    activeRulesEnforced += enabledCustom.length;
 
     for (const doc of state.docs) {
       const eff = getEffectiveDocRules(doc, state.disabledRules);
-      waivedRuleCount += eff.waivedMust.length + eff.waivedMustNot.length;
+      const docWaived = eff.waivedMust.length + eff.waivedMustNot.length;
+      waivedRuleCount += docWaived;
+      waivedRulesCount += docWaived;
+
+      if (doc.lifecycleStatus === 'ACTIVE' || doc.lifecycleStatus === 'DRAFT') {
+        activeRulesEnforced += eff.activeMust.length + eff.activeMustNot.length;
+      }
 
       const docDrift = hasDocDrift(doc.pageVersion, doc.latestPageVersion);
       if (docDrift) {
@@ -106,8 +133,25 @@ export function buildHubOverview(
       }
     }
 
+    for (const alert of highConflicts) {
+      conflictQueue.push({
+        id: alert.id,
+        issueKey: state.issueKey,
+        projectKey: state.projectKey,
+        issueSummary,
+        severity: alert.severity,
+        detectedBy: alert.detectedBy,
+        summary: alert.summary,
+        recommendation: alert.recommendation,
+        specTitles: alert.pageIds.map(
+          (pid) => docTitlesById.get(pid) ?? `Page ${pid}`
+        ),
+      });
+    }
+
     if (state.latestComplianceReport) {
       const rep = state.latestComplianceReport;
+      agentChecksPassed += rep.passCount;
       complianceReports.push({
         issueKey: state.issueKey,
         projectKey: state.projectKey,
@@ -124,6 +168,7 @@ export function buildHubOverview(
     tickets.push({
       issueKey: state.issueKey,
       projectKey: state.projectKey,
+      issueSummary,
       linkedSpecCount: state.docs.length,
       activeConflictCount: highConflicts.length,
       driftCount: driftPageIds.length,
@@ -134,6 +179,14 @@ export function buildHubOverview(
       linkedPageIds: state.docs.map((d) => d.pageId),
       conflictPageIds,
       driftPageIds,
+      linkedSpecs: state.docs.map((d) => ({
+        pageId: d.pageId,
+        title: d.title,
+        docType: d.docType,
+        isConflict: conflictPageSet.has(d.pageId),
+        isOutdated:
+          d.lifecycleStatus === 'DEPRECATED' || d.lifecycleStatus === 'SUPERSEDED',
+      })),
       lastSyncedAt: state.lastSyncedAt,
     });
   }
@@ -194,6 +247,24 @@ export function buildHubOverview(
   const complianceScore =
     tickets.length === 0 ? 100 : Math.round((healthyCount / tickets.length) * 100);
 
+  const unlinkedSpecs: HubUnlinkedSpec[] = (options?.catalogCandidates ?? [])
+    .filter((c) => !specMap.has(c.pageId))
+    .map((c) => ({
+      pageId: c.pageId,
+      title: c.title,
+      spaceKey: c.spaceKey,
+      url: c.url,
+      docType: classifyDocType(c.title, c.labels),
+      lifecycleStatus: detectLifecycleStatus(c.title, c.labels, c.plainText).status,
+    }));
+
+  const ruleStats: HubRuleStats = {
+    activeRulesEnforced,
+    waivedRulesCount,
+    customRulesCount,
+    agentChecksPassed,
+  };
+
   return {
     projectKeyFilter: normalizedFilter,
     projects,
@@ -208,6 +279,9 @@ export function buildHubOverview(
     },
     specs,
     tickets,
+    conflictQueue,
+    unlinkedSpecs,
+    ruleStats,
     waivers,
     complianceReports,
   };

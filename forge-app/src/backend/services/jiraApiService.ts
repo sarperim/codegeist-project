@@ -436,3 +436,41 @@ export async function getJiraUserDisplayName(
     return undefined;
   }
 }
+
+export async function getIssueSummariesByKeys(
+  issueKeys: string[]
+): Promise<Record<string, string>> {
+  const validKeys = Array.from(
+    new Set(
+      issueKeys
+        .map((k) => k.trim().toUpperCase())
+        .filter((k) => /^[A-Z][A-Z0-9_]+-\d+$/.test(k))
+    )
+  ).slice(0, 100);
+
+  if (validKeys.length === 0) {
+    return {};
+  }
+
+  try {
+    const jql = `key in (${validKeys.join(',')})`;
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/search/jql?jql=${jql}&fields=summary&maxResults=100`
+    );
+    if (!res.ok) {
+      return {};
+    }
+    const data = (await res.json()) as {
+      issues?: Array<{ key?: string; fields?: { summary?: string } }>;
+    };
+    const map: Record<string, string> = {};
+    for (const issue of data.issues ?? []) {
+      if (issue.key && issue.fields?.summary) {
+        map[issue.key] = issue.fields.summary;
+      }
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}

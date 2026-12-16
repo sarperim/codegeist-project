@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { invoke, router, rovo, view } from '@forge/bridge';
+import { formatExecutiveGovernanceReport } from '../../../src/shared/governanceReport';
 import type { HubOverviewResponse } from '../../../src/shared/types';
 import { DependencyMap } from './components/DependencyMap';
 
@@ -99,6 +100,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [rovoAvailable, setRovoAvailable] = useState(false);
   const [rovoPrompt, setRovoPrompt] = useState('');
+  const [showReport, setShowReport] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const loadOverview = async (proj?: string): Promise<void> => {
     setLoading(true);
@@ -209,7 +212,60 @@ export default function App() {
       });
       setRovoPrompt('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to launch Rovo Chat.');
+      setError(
+        err instanceof Error ? err.message : 'Unable to launch Rovo Chat.'
+      );
+    }
+  };
+
+  const handleResyncAll = async (): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await invokeHub<HubOverviewResponse>('resyncAllTickets', {
+        projectKey: projectFilter || undefined,
+      });
+      setData(res);
+      setNotice(`Re-scanned ${res.totals.tickets} tracked ticket(s).`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to re-scan tracked tickets.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDismissOutdatedAcrossProject = async (): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await invokeHub<HubOverviewResponse>(
+        'dismissOutdatedAcrossProject',
+        { projectKey: projectFilter || undefined }
+      );
+      setData(res);
+      setNotice('Dismissed outdated specs across affected tickets.');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to dismiss outdated specs.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyReport = async (): Promise<void> => {
+    if (!data) return;
+    const md = formatExecutiveGovernanceReport(data);
+    setShowReport((prev) => !prev);
+    try {
+      await navigator.clipboard.writeText(md);
+      setNotice('Executive Governance Report copied to clipboard.');
+    } catch {
+      setNotice('Executive Governance Report generated below.');
     }
   };
 
@@ -306,6 +362,15 @@ export default function App() {
             className="sg-btn"
             type="button"
             disabled={loading || busy}
+            onClick={() => void handleResyncAll()}
+          >
+            {busy ? 'Syncing...' : 'Re-scan All'}
+          </button>
+
+          <button
+            className="sg-btn"
+            type="button"
+            disabled={loading || busy}
             onClick={() => void loadOverview(projectFilter)}
           >
             {loading ? 'Refreshing...' : 'Refresh'}
@@ -314,6 +379,7 @@ export default function App() {
       </header>
 
       {error && <div className="sg-banner sg-banner-error">{error}</div>}
+      {notice && <div className="sg-banner sg-banner-info">{notice}</div>}
 
       <section className="sg-kpi-grid">
         <div className="sg-kpi-card">
@@ -548,11 +614,148 @@ export default function App() {
               )}
             </aside>
           </div>
+
+          {(() => {
+            const outdatedSpecs = (data?.specs ?? []).filter(
+              (s) =>
+                s.lifecycleStatus === 'DEPRECATED' ||
+                s.lifecycleStatus === 'SUPERSEDED'
+            );
+            const unlinkedSpecs = data?.unlinkedSpecs ?? [];
+            if (outdatedSpecs.length === 0 && unlinkedSpecs.length === 0) {
+              return null;
+            }
+            return (
+              <div className="sg-coverage-grid">
+                {outdatedSpecs.length > 0 && (
+                  <div className="sg-coverage-card">
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <strong style={{ fontSize: 13 }}>
+                        Outdated Specs on Open Tickets ({outdatedSpecs.length})
+                      </strong>
+                      <button
+                        type="button"
+                        className="sg-btn"
+                        disabled={busy}
+                        onClick={() => void handleDismissOutdatedAcrossProject()}
+                      >
+                        Dismiss Across Tickets
+                      </button>
+                    </div>
+                    {outdatedSpecs.map((s) => (
+                      <div key={s.pageId} style={{ fontSize: 12.5 }}>
+                        <span className="sg-lozenge sg-loz-warning">
+                          {s.lifecycleStatus}
+                        </span>{' '}
+                        <button
+                          type="button"
+                          className="sg-link"
+                          onClick={() => handleOpenExternal(s.url)}
+                        >
+                          {s.title}
+                        </button>{' '}
+                        <span className="sg-subtitle">
+                          ({s.affectedTicketKeys.join(', ')})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {unlinkedSpecs.length > 0 && (
+                  <div className="sg-coverage-card">
+                    <strong style={{ fontSize: 13 }}>
+                      Dormant Confluence Specs ({unlinkedSpecs.length} unlinked)
+                    </strong>
+                    {unlinkedSpecs.slice(0, 6).map((u) => (
+                      <div key={u.pageId} style={{ fontSize: 12.5 }}>
+                        <span className="sg-lozenge sg-loz-default">
+                          {formatDocType(u.docType)}
+                        </span>{' '}
+                        <button
+                          type="button"
+                          className="sg-link"
+                          onClick={() => handleOpenExternal(u.url)}
+                        >
+                          {u.title}
+                        </button>{' '}
+                        <span className="sg-subtitle">({u.spaceKey})</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </section>
       )}
 
       {tab === 'governance' && (
         <section className="sg-surface">
+          {(data?.conflictQueue.length ?? 0) > 0 && (
+            <div className="sg-triage-card">
+              <strong style={{ fontSize: 13.5, color: 'var(--ds-text-danger, #ae2e24)' }}>
+                Conflict Triage Queue ({data?.conflictQueue.length} unresolved)
+              </strong>
+              {data?.conflictQueue.map((c) => (
+                <div key={`${c.issueKey}-${c.id}`} className="sg-triage-item">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div>
+                      <button
+                        type="button"
+                        className="sg-link"
+                        onClick={() => handleOpenTicket(c.issueKey)}
+                      >
+                        {c.issueKey}
+                      </button>
+                      {c.issueSummary && (
+                        <span style={{ fontSize: 12.5, fontWeight: 500 }}>
+                          {' '}
+                          — {c.issueSummary}
+                        </span>
+                      )}{' '}
+                      <span className="sg-lozenge sg-loz-danger">{c.detectedBy}</span>
+                    </div>
+                    <span style={{ fontSize: 12.5 }}>{c.summary}</span>
+                    {c.recommendation && (
+                      <span className="sg-subtitle">{c.recommendation}</span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="sg-btn"
+                      onClick={() => handleOpenTicket(c.issueKey)}
+                    >
+                      Open
+                    </button>
+                    {rovoAvailable && (
+                      <button
+                        type="button"
+                        className="sg-btn sg-btn-primary"
+                        onClick={() => {
+                          setRovoPrompt(
+                            `Audit ${c.issueKey} and resolve conflict: ${c.summary}`
+                          );
+                          void handleRovoAsk();
+                        }}
+                      >
+                        Ask Rovo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {activeFilterLabel && (
             <div className="sg-active-filter-bar">
               <span>
@@ -592,30 +795,55 @@ export default function App() {
             <table className="sg-table">
               <thead>
                 <tr>
-                  <th>Ticket</th>
+                  <th>Ticket &amp; Linked Specs</th>
                   <th>Project</th>
-                  <th>Specs</th>
                   <th>Conflicts</th>
                   <th>Drift</th>
                   <th>Waivers</th>
                   <th>Agent Verification</th>
-                  <th>Action</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredTickets.map((t) => (
                   <tr key={t.issueKey}>
                     <td>
-                      <button
-                        type="button"
-                        className="sg-link"
-                        onClick={() => handleOpenTicket(t.issueKey)}
-                      >
-                        {t.issueKey}
-                      </button>
+                      <div>
+                        <button
+                          type="button"
+                          className="sg-link"
+                          onClick={() => handleOpenTicket(t.issueKey)}
+                        >
+                          {t.issueKey}
+                        </button>
+                        {t.issueSummary && (
+                          <span style={{ fontSize: 12.5, marginLeft: 6 }}>
+                            {t.issueSummary.length > 68
+                              ? `${t.issueSummary.slice(0, 65)}...`
+                              : t.issueSummary}
+                          </span>
+                        )}
+                      </div>
+                      {t.linkedSpecs.length > 0 && (
+                        <div className="sg-spec-pills">
+                          {t.linkedSpecs.map((ls) => (
+                            <span
+                              key={ls.pageId}
+                              className={`sg-lozenge ${
+                                ls.isConflict
+                                  ? 'sg-loz-danger'
+                                  : ls.isOutdated
+                                    ? 'sg-loz-warning'
+                                    : 'sg-loz-info'
+                              }`}
+                            >
+                              {ls.title.split(':')[0]}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td>{t.projectKey}</td>
-                    <td>{t.linkedSpecCount}</td>
                     <td>
                       <span
                         className={`sg-lozenge ${
@@ -653,14 +881,16 @@ export default function App() {
                       </span>
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="sg-btn"
-                        disabled={busy}
-                        onClick={() => void handleResyncTicket(t.issueKey)}
-                      >
-                        Re-scan
-                      </button>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="sg-btn"
+                          disabled={busy}
+                          onClick={() => void handleResyncTicket(t.issueKey)}
+                        >
+                          Re-scan
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -671,7 +901,42 @@ export default function App() {
       )}
 
       {tab === 'audit' && (
-        <section className="sg-audit-grid">
+        <section>
+          <div className="sg-rule-strip">
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, fontSize: 13 }}>
+              <span>
+                <strong>{data?.ruleStats.activeRulesEnforced ?? 0}</strong> Active Rules
+                Enforced
+              </span>
+              <span>
+                <strong>{data?.ruleStats.customRulesCount ?? 0}</strong> Custom Ticket
+                Rules
+              </span>
+              <span>
+                <strong>{data?.ruleStats.waivedRulesCount ?? 0}</strong> Waived Rules
+              </span>
+              <span>
+                <strong>{data?.ruleStats.agentChecksPassed ?? 0}</strong> Agent Checks
+                Passed
+              </span>
+            </div>
+            <button
+              type="button"
+              className="sg-btn sg-btn-primary"
+              disabled={!data}
+              onClick={() => void handleCopyReport()}
+            >
+              {showReport
+                ? 'Hide / Copy Executive Report'
+                : 'Copy / View Executive Report (Markdown)'}
+            </button>
+          </div>
+
+          {showReport && data && (
+            <pre className="sg-report-box">{formatExecutiveGovernanceReport(data)}</pre>
+          )}
+
+          <div className="sg-audit-grid">
           <div className="sg-surface">
             <h3 style={{ marginTop: 0 }}>
               Auditable Rule Waivers ({data?.waivers.length ?? 0})
@@ -764,6 +1029,7 @@ export default function App() {
               </div>
             )}
           </div>
+        </div>
         </section>
       )}
     </div>

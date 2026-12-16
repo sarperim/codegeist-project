@@ -79,6 +79,7 @@ export interface ConflictAlert {
 export interface IssueSpecState {
   issueKey: string;
   projectKey: string;
+  issueSummary?: string;
   docs: MatchedDocResult[];
   conflicts: ConflictAlert[];
   resolvedConflictIds?: string[];
@@ -271,6 +272,7 @@ export interface HubSpecSummary {
 export interface HubTicketSummary {
   issueKey: string;
   projectKey: string;
+  issueSummary?: string;
   linkedSpecCount: number;
   activeConflictCount: number;
   driftCount: number;
@@ -281,7 +283,42 @@ export interface HubTicketSummary {
   linkedPageIds: string[];
   conflictPageIds: string[];
   driftPageIds: string[];
+  linkedSpecs: Array<{
+    pageId: string;
+    title: string;
+    docType: DocType;
+    isConflict: boolean;
+    isOutdated: boolean;
+  }>;
   lastSyncedAt?: string;
+}
+
+export interface HubConflictTriageItem {
+  id: string;
+  issueKey: string;
+  projectKey: string;
+  issueSummary?: string;
+  severity: 'HIGH' | 'MEDIUM';
+  detectedBy: 'HEURISTIC' | 'ROVO';
+  summary: string;
+  recommendation: string;
+  specTitles: string[];
+}
+
+export interface HubUnlinkedSpec {
+  pageId: string;
+  title: string;
+  spaceKey: string;
+  url: string;
+  docType: DocType;
+  lifecycleStatus: LifecycleStatus;
+}
+
+export interface HubRuleStats {
+  activeRulesEnforced: number;
+  waivedRulesCount: number;
+  customRulesCount: number;
+  agentChecksPassed: number;
 }
 
 export interface HubWaiverAuditItem {
@@ -322,6 +359,9 @@ export interface HubOverviewResponse {
   };
   specs: HubSpecSummary[];
   tickets: HubTicketSummary[];
+  conflictQueue: HubConflictTriageItem[];
+  unlinkedSpecs: HubUnlinkedSpec[];
+  ruleStats: HubRuleStats;
   waivers: HubWaiverAuditItem[];
   complianceReports: HubComplianceAuditItem[];
 }
