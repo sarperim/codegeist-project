@@ -11,6 +11,7 @@ import type {
   JiraIssueData,
   MatchedDocResult,
   SeedDemoTicketResult,
+  SpecGuardEntityProperty,
 } from '../../shared/types';
 import { DEMO_SEED_TICKETS } from './demoSeedData';
 
@@ -650,5 +651,157 @@ export async function transitionIssueToDone(issueKey: string): Promise<boolean> 
     return postRes.ok;
   } catch {
     return false;
+  }
+}
+
+export async function setIssueEntityProperty(
+  issueKey: string,
+  propertyKey: string,
+  value: SpecGuardEntityProperty
+): Promise<boolean> {
+  try {
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/issue/${issueKey}/properties/${propertyKey}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(value),
+      }
+    );
+    if (!res.ok) {
+      const errText = await res.text();
+      console.warn(
+        `setIssueEntityProperty failed for ${issueKey} (${res.status}): ${errText.slice(0, 200)}`
+      );
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn(`setIssueEntityProperty error for ${issueKey}:`, err);
+    return false;
+  }
+}
+
+export async function createTechDebtFollowUpTicket(params: {
+  projectKey: string;
+  parentIssueKey: string;
+  specTitle: string;
+  ruleType: 'MUST' | 'MUST_NOT';
+  ruleText: string;
+  reason: string;
+  expiresAt?: string;
+}): Promise<{ createdKey: string }> {
+  const normalizedProject = params.projectKey.trim().toUpperCase();
+  const issueTypeField = await resolveDefaultIssueTypeId(normalizedProject);
+  const summary = `Waiver Tech Debt (${params.parentIssueKey}): ${params.ruleText}`.slice(
+    0,
+    240
+  );
+
+  const lines = [
+    '# Waived Guardrail Tech Debt Follow-Up',
+    `- **Parent Ticket:** ${params.parentIssueKey}`,
+    `- **Specification:** ${params.specTitle}`,
+    `- **Waived Rule (${params.ruleType}):** ${params.ruleText}`,
+    `- **Waiver Reason:** ${params.reason}`,
+    params.expiresAt ? `- **Waiver Expires:** ${params.expiresAt}` : '',
+    '',
+    '## Next Steps',
+    '- Remediate the temporary guardrail exception and remove the waiver on the parent ticket.',
+  ].filter(Boolean);
+
+  const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fields: {
+        project: { key: normalizedProject },
+        issuetype: issueTypeField,
+        summary,
+        description: markdownToAdf(lines.join('\n')),
+        labels: ['specguard-waiver', 'tech-debt'],
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(
+      `Failed to create waiver follow-up ticket (${res.status}): ${err.slice(0, 300)}`
+    );
+  }
+
+  const created = (await res.json()) as { key: string };
+
+  try {
+    await api.asApp().requestJira(route`/rest/api/3/issueLink`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: { name: 'Relates' },
+        inwardIssue: { key: created.key },
+        outwardIssue: { key: params.parentIssueKey },
+      }),
+    });
+  } catch (linkErr) {
+    console.warn(`Issue link warning for ${created.key}:`, linkErr);
+  }
+
+  return { createdKey: created.key };
+}
+
+export async function listRecentOpenProjectIssues(
+  projectKey: string,
+  maxResults = 30
+): Promise<
+  Array<{
+    issueKey: string;
+    projectKey: string;
+    summary: string;
+    descriptionText: string;
+    statusName?: string;
+    statusCategory?: IssueStatusCategory;
+  }>
+> {
+  const normalizedProject = projectKey.trim().toUpperCase();
+  if (!normalizedProject) {
+    return [];
+  }
+
+  try {
+    const jql = `project = "${normalizedProject}" AND statusCategory != Done ORDER BY updated DESC`;
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/search/jql?jql=${jql}&fields=summary,description,status&maxResults=${maxResults}`
+    );
+    if (!res.ok) {
+      return [];
+    }
+    const data = (await res.json()) as {
+      issues?: Array<{
+        key?: string;
+        fields?: {
+          summary?: string;
+          description?: unknown;
+          status?: {
+            name?: string;
+            statusCategory?: { key?: string };
+          };
+        };
+      }>;
+    };
+    return (data.issues ?? [])
+      .filter((i): i is NonNullable<typeof i> & { key: string } => Boolean(i.key))
+      .map((i) => ({
+        issueKey: i.key,
+        projectKey: normalizedProject,
+        summary: i.fields?.summary ?? '',
+        descriptionText: extractTextFromAdf(i.fields?.description),
+        statusName: i.fields?.status?.name,
+        statusCategory: i.fields?.status?.statusCategory?.key
+          ? normalizeStatusCategory(i.fields.status.statusCategory.key)
+          : undefined,
+      }));
+  } catch {
+    return [];
   }
 }

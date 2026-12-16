@@ -101,12 +101,13 @@ It connects **Confluence** ADRs, RFCs, PRDs, BA specs, and Security Policies to 
      - `mcp-search-specs`
      - `mcp-get-checklist`
      - `mcp-submit-compliance-report` (persists `PASS`/`FAIL`/`WAIVED` file-path evidence and `verifiedSpecVersions` to Jira & Architect Hub)
-   - **Zero Private-Storage Trap:** Every update also syncs native **Jira Remote Links** (`globalId: specguard:confluence:{pageId}`) and a structured `Agent Context` custom field (falling back to a single in-place managed Jira comment marked `Managed by SpecGuard` / `<!-- SPECGUARD:MANAGED:v1 -->`).
-4. **UI Surfaces:**
-   - `jira:issuePanel` (UI Kit) — linked specs, conflict/drift/shipped-drift banners (with rule-level diff & 1-click remediation ticket creation), per-rule auditable waivers, custom ticket rules, MCP setup modal, Rovo Audit & Re-scan.
+   - **Zero Private-Storage Trap & JQL Indexing:** Every update also syncs native **Jira Remote Links** (`globalId: specguard:confluence:{pageId}`), a structured `Agent Context` custom field (falling back to a single in-place managed Jira comment marked `Managed by SpecGuard` / `<!-- SPECGUARD:MANAGED:v1 -->`), and the `specguard` Jira Issue Property (`jira:entityProperty`: `specguardStatus`, `specguardConflicts`, `specguardDrift`, `specguardExpiredWaivers`, `specguardVerified`, `specguardWaiverExpiry`).
+4. **Active Enforcement & UI Surfaces:**
+   - `jira:workflowValidator` (`specguard-compliance-gate`, `backend/validator.runComplianceGate`, `company-managed` + `team-managed`) — blocks transitions when unresolved `HIGH` conflicts, expired waivers, or unverified/outdated active rules exist.
+   - `jira:issuePanel` (UI Kit) — linked specs, conflict/drift/shipped-drift/expired-waiver banners (with rule-level diff & 1-click remediation ticket creation), per-rule auditable waivers (with optional 14-day expiry & Tech Debt follow-up ticket), custom ticket rules, MCP setup modal, Rovo Audit & Re-scan.
    - `jira:projectSettingsPage` (UI Kit) — space/label config, team terminology presets, 1-click `Agent Context` field creation, 1-click Full Demo Setup.
-   - `jira:globalPage` & `jira:projectPage` (`static/architect-hub`, Custom UI with `--ds-*` tokens) — SVG Dependency Map, Spec Blast Radius (with requirement diffs), Conflict & Shipped Drift Triage Queues, Ticket Governance, Audit & Waivers Log, and governance report export.
-   - `macro` (`specguard-live-status`, UI Kit) — Confluence Live Status Macro showing governed Jira tickets (`COMPLIANT`, `DRIFT`, `SHIPPED DRIFT`, `CONFLICT`).
+   - `jira:globalPage` & `jira:projectPage` (`static/architect-hub`, Custom UI with `--ds-*` tokens) — SVG Dependency Map, Spec Blast Radius (with requirement diffs & 1-click Supersede Migration), Conflict / Shipped Drift / Expired Waiver / Uncovered High-Risk Triage Queues, Ticket Governance, Most-Waived Rule Hotspots, Audit & Waivers Log, and governance report export.
+   - `macro` (`specguard-live-status`, UI Kit) — Confluence Live Status Macro showing governed Jira tickets (`COMPLIANT`, `DRIFT`, `SHIPPED DRIFT`, `CONFLICT`) and 1-click Supersede Migration.
 5. **Strict One-Way Dependency Rule & Execution Context:**
    - `frontend/*` → *(Forge Bridge `invoke`)* → `resolvers/*` → `services/*` → `shared/*`
    - `triggers/*` & `rovo/*` → `services/*` → `shared/*`

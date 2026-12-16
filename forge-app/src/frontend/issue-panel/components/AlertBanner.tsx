@@ -1,15 +1,22 @@
 import React from 'react';
 import { Button, Inline, SectionMessage, Stack, Strong, Text } from '@forge/react';
-import { hasDocDrift, hasRuleLevelChanges } from '../../../shared/rules';
+import {
+  getExpiredWaivers,
+  hasDocDrift,
+  hasRuleLevelChanges,
+} from '../../../shared/rules';
 import type {
   ComplianceReport,
   ConflictAlert,
   MatchedDocResult,
+  RuleWaiverRecord,
 } from '../../../shared/types';
 
 interface AlertBannerProps {
   docs: MatchedDocResult[];
   conflicts: ConflictAlert[];
+  disabledRules?: Record<string, string[]>;
+  ruleWaivers?: Record<string, RuleWaiverRecord[]>;
   isImplemented: boolean;
   issueStatusName?: string;
   latestComplianceReport?: ComplianceReport;
@@ -25,6 +32,8 @@ interface AlertBannerProps {
 export const AlertBanner: React.FC<AlertBannerProps> = ({
   docs,
   conflicts,
+  disabledRules,
+  ruleWaivers,
   isImplemented,
   issueStatusName,
   latestComplianceReport,
@@ -41,6 +50,7 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({
     (d) => d.lifecycleStatus === 'DEPRECATED' || d.lifecycleStatus === 'SUPERSEDED'
   );
   const staleDocs = docs.filter((d) => hasDocDrift(d));
+  const expiredWaivers = getExpiredWaivers({ docs, disabledRules, ruleWaivers });
   const verifiedFiles = Array.from(
     new Set(
       (latestComplianceReport?.checks ?? [])
@@ -52,7 +62,8 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({
   if (
     highConflicts.length === 0 &&
     outdatedDocs.length === 0 &&
-    staleDocs.length === 0
+    staleDocs.length === 0 &&
+    expiredWaivers.length === 0
   ) {
     return null;
   }
@@ -82,6 +93,21 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({
           </Stack>
         </SectionMessage>
       ))}
+
+      {expiredWaivers.length > 0 && (
+        <SectionMessage
+          appearance="error"
+          title={`Expired Rule Waivers (${expiredWaivers.length})`}
+        >
+          <Stack space="space.050">
+            {expiredWaivers.map((ew, idx) => (
+              <Text key={`ew-${ew.pageId}-${idx}`}>
+                {`${ew.docTitle} (${ew.waiver.ruleType}: ${ew.waiver.ruleText}) expired on ${ew.waiver.expiresAt?.slice(0, 10)}. Re-check the rule below to enforce or grant a renewed waiver.`}
+              </Text>
+            ))}
+          </Stack>
+        </SectionMessage>
+      )}
 
       {outdatedDocs.length > 0 && (
         <SectionMessage

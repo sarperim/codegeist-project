@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Box,
+  Button,
   Inline,
   Link,
   Lozenge,
@@ -13,7 +14,10 @@ import ForgeReconciler, {
   xcss,
 } from '@forge/react';
 import { formatDocTypeLabel } from '../../shared/constants';
-import type { ConfluenceMacroResponse } from '../../shared/types';
+import type {
+  ConfluenceMacroResponse,
+  MigrateSupersedeResponse,
+} from '../../shared/types';
 import { invokeRpc } from '../utils/invokeRpc';
 
 const cardStyle = xcss({
@@ -68,6 +72,8 @@ const ConfluenceMacroApp: React.FC = () => {
 
   const [data, setData] = useState<ConfluenceMacroResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [migrating, setMigrating] = useState(false);
+  const [migrationNotice, setMigrationNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -118,6 +124,31 @@ const ConfluenceMacroApp: React.FC = () => {
   const tickets = data?.governedTickets ?? [];
   const spec = data?.spec;
 
+  const handleMigrateSuperseded = async (): Promise<void> => {
+    if (!pageId) return;
+    setMigrating(true);
+    setError(null);
+    setMigrationNotice(null);
+    try {
+      const res = await invokeRpc<{
+        migration: MigrateSupersedeResponse;
+        macro: ConfluenceMacroResponse;
+      }>('migrateSupersededSpec', { oldPageId: pageId });
+      setData(res.macro);
+      setMigrationNotice(
+        `Migrated ${res.migration.migratedTicketKeys.length} active ticket(s) to "${res.migration.newPageTitle}"${
+          res.migration.skippedTicketKeys.length > 0
+            ? ` (skipped ${res.migration.skippedTicketKeys.length} Done ticket(s))`
+            : ''
+        }.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Supersede migration failed.');
+    } finally {
+      setMigrating(false);
+    }
+  };
+
   return (
     <Box xcss={cardStyle}>
       <Stack space="space.100">
@@ -151,6 +182,28 @@ const ConfluenceMacroApp: React.FC = () => {
             )}
           </Inline>
         </Inline>
+
+        {migrationNotice && (
+          <SectionMessage appearance="success" title="Supersede Migration Complete">
+            <Text>{migrationNotice}</Text>
+          </SectionMessage>
+        )}
+
+        {spec?.lifecycleStatus === 'SUPERSEDED' &&
+          spec.supersededByRef &&
+          tickets.length > 0 && (
+            <Inline space="space.075" alignBlock="center">
+              <Button
+                appearance="primary"
+                isDisabled={migrating}
+                onClick={() => void handleMigrateSuperseded()}
+              >
+                {migrating
+                  ? 'Migrating...'
+                  : `Migrate Active Tickets → ${spec.supersededByRef}`}
+              </Button>
+            </Inline>
+          )}
 
         {tickets.length === 0 ? (
           <Text>

@@ -85,6 +85,26 @@ export const MAX_CHECKS_PER_DOC = 10;
 export const MAX_RULE_LENGTH = 220;
 export const MAX_PLAIN_TEXT_CHARS = 20000;
 export const MAX_ROVO_EXCERPT_CHARS = 2000;
+export const DEFAULT_WAIVER_EXPIRY_DAYS = 14;
+export const SPECGUARD_ISSUE_PROPERTY_KEY = 'specguard';
+
+export const HIGH_RISK_KEYWORDS = [
+  'auth',
+  'oauth',
+  'payment',
+  'billing',
+  'pii',
+  'webhook',
+  'crypto',
+  'migration',
+  'token',
+  'secret',
+  'password',
+  'encryption',
+  'rbac',
+  'gdpr',
+  'soc2',
+] as const;
 
 export const STOP_WORDS = new Set<string>([
   'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'can', 'do', 'does',

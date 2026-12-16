@@ -2,10 +2,12 @@ import { MANAGED_COMMENT_FOOTER } from './constants';
 import {
   getConflictingRuleMapForDoc,
   getEffectiveDocRules,
+  getExpiredWaivers,
   hasDocDrift,
   hasRuleLevelChanges,
   isComplianceReportOutdated,
   isTicketImplemented,
+  isWaiverExpired,
   makeRuleKey,
 } from './rules';
 import type { ConflictAlert, IssueSpecState, MatchedDocResult } from './types';
@@ -68,6 +70,7 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
   const staleDocs = state.docs.filter((d) => hasDocDrift(d));
   const implemented = isTicketImplemented(state);
   const reportOutdated = isComplianceReportOutdated(state);
+  const expiredWaivers = getExpiredWaivers(state);
   const enabledCustomRules = (state.customRules ?? []).filter((r) => r.enabled);
 
   const waivedEntries: Array<{
@@ -124,8 +127,16 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
       );
       if (waiver) {
         const actor = waiver.waivedByName ?? waiver.waivedByAccountId;
+        const expiryNote = waiver.expiresAt
+          ? isWaiverExpired(waiver)
+            ? ` · **EXPIRED (${waiver.expiresAt.slice(0, 10)})**`
+            : ` · Expires ${waiver.expiresAt.slice(0, 10)}`
+          : '';
+        const followUpNote = waiver.followUpIssueKey
+          ? ` · Follow-up: ${waiver.followUpIssueKey}`
+          : '';
         lines.push(
-          `- *Waived (${entry.title}):* ${label} ${entry.text} — *By ${actor} on ${waiver.waivedAt.slice(0, 10)}; Reason:* ${waiver.reason}`
+          `- *Waived (${entry.title}):* ${label} ${entry.text} — *By ${actor} on ${waiver.waivedAt.slice(0, 10)}${expiryNote}${followUpNote}; Reason:* ${waiver.reason}`
         );
       } else {
         lines.push(`- *Waived (${entry.title}):* ${label} ${entry.text}`);
@@ -135,9 +146,19 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
 
   lines.push('', '## Warnings & Conflicts');
 
-  if (deprecatedDocs.length === 0 && state.conflicts.length === 0 && staleDocs.length === 0) {
+  if (
+    deprecatedDocs.length === 0 &&
+    state.conflicts.length === 0 &&
+    staleDocs.length === 0 &&
+    expiredWaivers.length === 0
+  ) {
     lines.push('- *(No unresolved conflicts or deprecated specifications detected.)*');
   } else {
+    for (const ew of expiredWaivers) {
+      lines.push(
+        `- **[EXPIRED WAIVER]** \`${ew.docTitle}\` (${ew.waiver.ruleType}: ${ew.waiver.ruleText}) expired on \`${ew.waiver.expiresAt?.slice(0, 10)}\`. Re-verify or renew waiver before transitioning to Done.`
+      );
+    }
     for (const doc of deprecatedDocs) {
       const replacement = doc.supersededByRef
         ? ` by \`${doc.supersededByRef}\``

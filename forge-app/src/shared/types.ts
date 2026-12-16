@@ -40,6 +40,8 @@ export interface RuleWaiverRecord {
   waivedByAccountId: string;
   waivedByName?: string;
   waivedAt: string;
+  expiresAt?: string;
+  followUpIssueKey?: string;
 }
 
 export interface ComplianceCheckResult {
@@ -166,6 +168,9 @@ export interface McpGuardrailsResponse {
     reason?: string;
     waivedBy?: string;
     waivedAt?: string;
+    expiresAt?: string;
+    isExpired?: boolean;
+    followUpIssueKey?: string;
   }>;
   latestComplianceReport?: ComplianceReport;
   staleSpecs: Array<{
@@ -178,6 +183,7 @@ export interface McpGuardrailsResponse {
   issueStatusCategory?: IssueStatusCategory;
   shippedDriftDetected?: boolean;
   complianceReportOutdated?: boolean;
+  expiredWaiverCount?: number;
   warnings: Array<{
     pageId: string;
     title: string;
@@ -304,6 +310,7 @@ export interface HubTicketSummary {
   hasShippedDrift: boolean;
   complianceOutdated: boolean;
   waivedRuleCount: number;
+  expiredWaiverCount: number;
   auditLevel: AuditLevel;
   syncedTarget: SyncedTarget;
   complianceStatus: 'PASSED' | 'FAILED' | 'PARTIAL' | 'PENDING';
@@ -370,11 +377,76 @@ export interface HubWaiverAuditItem {
   projectKey: string;
   pageId: string;
   docTitle: string;
+  ruleKey: string;
   ruleType: 'MUST' | 'MUST_NOT';
   ruleText: string;
   reason: string;
   waivedBy: string;
   waivedAt: string;
+  expiresAt?: string;
+  isExpired: boolean;
+  followUpIssueKey?: string;
+}
+
+export interface HubWaiverHotspot {
+  pageId: string;
+  docTitle: string;
+  ruleKey: string;
+  ruleType: 'MUST' | 'MUST_NOT';
+  ruleText: string;
+  waiverCount: number;
+  expiredCount: number;
+  ticketKeys: string[];
+}
+
+export interface HubExpiredWaiverItem {
+  issueKey: string;
+  projectKey: string;
+  issueSummary?: string;
+  pageId: string;
+  docTitle: string;
+  ruleType: 'MUST' | 'MUST_NOT';
+  ruleText: string;
+  reason: string;
+  waivedBy: string;
+  expiresAt: string;
+  followUpIssueKey?: string;
+}
+
+export interface HubUncoveredRiskTicket {
+  issueKey: string;
+  projectKey: string;
+  summary: string;
+  statusName?: string;
+  statusCategory?: IssueStatusCategory;
+  matchedRiskKeywords: string[];
+}
+
+export interface MigrateSupersedeResponse {
+  oldPageId: string;
+  newPageId: string;
+  newPageTitle: string;
+  migratedTicketKeys: string[];
+  skippedTicketKeys: string[];
+}
+
+export type SpecGuardJqlStatus =
+  | 'CONFLICT'
+  | 'SHIPPED_DRIFT'
+  | 'EXPIRED_WAIVER'
+  | 'DRIFT'
+  | 'VERIFIED'
+  | 'COMPLIANT'
+  | 'UNGOVERNED';
+
+export interface SpecGuardEntityProperty {
+  status: SpecGuardJqlStatus;
+  conflictCount: number;
+  driftCount: number;
+  waiverCount: number;
+  expiredWaiverCount: number;
+  agentVerified: 'PASSED' | 'FAILED' | 'PARTIAL' | 'PENDING';
+  nextWaiverExpiry?: string;
 }
 
 export interface HubComplianceAuditItem {
@@ -400,12 +472,17 @@ export interface HubOverviewResponse {
     driftSpecs: number;
     shippedDriftTickets: number;
     waivers: number;
+    expiredWaivers: number;
+    uncoveredHighRiskTickets: number;
     verifiedTickets: number;
   };
   specs: HubSpecSummary[];
   tickets: HubTicketSummary[];
   conflictQueue: HubConflictTriageItem[];
   shippedDriftQueue: HubShippedDriftItem[];
+  expiredWaiverQueue: HubExpiredWaiverItem[];
+  waiverHotspots: HubWaiverHotspot[];
+  uncoveredHighRiskTickets: HubUncoveredRiskTicket[];
   unlinkedSpecs: HubUnlinkedSpec[];
   ruleStats: HubRuleStats;
   waivers: HubWaiverAuditItem[];

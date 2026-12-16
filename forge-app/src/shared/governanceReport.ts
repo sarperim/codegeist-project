@@ -26,6 +26,8 @@ export function formatExecutiveGovernanceReport(
     `| Active Rules Enforced | ${overview.ruleStats.activeRulesEnforced} |`,
     `| Ticket-Specific Custom Rules | ${overview.ruleStats.customRulesCount} |`,
     `| Audited Rule Waivers | ${overview.totals.waivers} |`,
+    `| Expired Rule Waivers | ${overview.totals.expiredWaivers} |`,
+    `| Uncovered High-Risk Tickets | ${overview.totals.uncoveredHighRiskTickets} |`,
     `| Agent-Verified Tickets | ${overview.totals.verifiedTickets} |`,
   ];
 
@@ -64,6 +66,28 @@ export function formatExecutiveGovernanceReport(
       if (d.affectedFiles.length > 0) {
         lines.push(`  - Previously Verified Code: ${d.affectedFiles.join(', ')}`);
       }
+    }
+  }
+
+  lines.push('', '## Expired Rule Waivers');
+  if (overview.expiredWaiverQueue.length === 0) {
+    lines.push('- *(No expired rule waivers.)*');
+  } else {
+    for (const ew of overview.expiredWaiverQueue) {
+      lines.push(
+        `- **${ew.issueKey}** · \`${ew.docTitle}\` (${ew.ruleType}): ${ew.ruleText} — *Expired ${ew.expiresAt}*${ew.followUpIssueKey ? ` (Follow-up: ${ew.followUpIssueKey})` : ''}`
+      );
+    }
+  }
+
+  lines.push('', '## Most-Waived Rule Hotspots');
+  if (overview.waiverHotspots.length === 0) {
+    lines.push('- *(No rules waived 2+ times across the project.)*');
+  } else {
+    for (const h of overview.waiverHotspots) {
+      lines.push(
+        `- **${h.docTitle}** (${h.ruleType}) — waived **${h.waiverCount}x** across ${h.ticketKeys.join(', ')}: ${h.ruleText}`
+      );
     }
   }
 

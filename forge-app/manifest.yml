@@ -56,6 +56,39 @@ modules:
       title: SpecGuard Live Status
       description: Displays Jira tickets governed by this Confluence spec and live conflict/drift status.
 
+  jira:workflowValidator:
+    - key: specguard-compliance-gate
+      name: SpecGuard Compliance Gate
+      description: Blocks transitions when unresolved spec conflicts, expired waivers, or unverified MUST rules exist.
+      function: specguard-validator-fn
+      projectTypes:
+        - company-managed
+        - team-managed
+
+  jira:entityProperty:
+    - key: specguard-issue-properties
+      entityType: issue
+      propertyKey: specguard
+      values:
+        - path: status
+          type: string
+          searchAlias: specguardStatus
+        - path: conflictCount
+          type: number
+          searchAlias: specguardConflicts
+        - path: driftCount
+          type: number
+          searchAlias: specguardDrift
+        - path: expiredWaiverCount
+          type: number
+          searchAlias: specguardExpiredWaivers
+        - path: agentVerified
+          type: string
+          searchAlias: specguardVerified
+        - path: nextWaiverExpiry
+          type: date
+          searchAlias: specguardWaiverExpiry
+
   trigger:
     - key: specguard-issue-trigger
       function: issue-trigger-fn
@@ -250,6 +283,8 @@ modules:
       handler: backend/index.mcpGetChecklist
     - key: mcp-submit-report-fn
       handler: backend/index.mcpSubmitComplianceReport
+    - key: specguard-validator-fn
+      handler: backend/validator.runComplianceGate
 
 resources:
   - key: issue-panel-ui

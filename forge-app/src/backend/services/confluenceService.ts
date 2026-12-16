@@ -145,6 +145,54 @@ export async function searchCandidatePages(
   return candidates;
 }
 
+export async function findReplacementPage(
+  settings: ProjectSettings,
+  supersededByRef: string,
+  excludePageId?: string
+): Promise<ConfluenceCandidate | null> {
+  const ref = supersededByRef.trim();
+  if (!ref) {
+    return null;
+  }
+
+  // If numeric page ID was supplied directly, try fetching it first
+  if (/^\d+$/.test(ref) && ref !== excludePageId) {
+    const direct = await getPageById(ref, false).catch(() => null);
+    if (direct) {
+      return direct;
+    }
+  }
+
+  const normalizedRef = ref.toLowerCase();
+  const pickMatch = (pool: ConfluenceCandidate[]): ConfluenceCandidate | null => {
+    const filtered = pool.filter(
+      (c) =>
+        c.pageId !== excludePageId &&
+        !c.labels.includes('deprecated') &&
+        !c.labels.includes('superseded')
+    );
+    return (
+      filtered.find((c) => c.title.toLowerCase().startsWith(normalizedRef)) ??
+      filtered.find((c) => c.title.toLowerCase().includes(normalizedRef)) ??
+      null
+    );
+  };
+
+  const queryCandidates = await searchCandidatePages(settings, {
+    query: ref,
+    limit: 15,
+  }).catch(() => []);
+  const directHit = pickMatch(queryCandidates);
+  if (directHit) {
+    return directHit;
+  }
+
+  const broadCandidates = await searchCandidatePages(settings, {
+    limit: 25,
+  }).catch(() => []);
+  return pickMatch(broadCandidates);
+}
+
 export async function getPageById(
   pageId: string,
   _useUserContext = false

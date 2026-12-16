@@ -12,11 +12,12 @@ import {
   Textfield,
   xcss,
 } from '@forge/react';
-import { formatDocTypeLabel } from '../../../shared/constants';
+import { DEFAULT_WAIVER_EXPIRY_DAYS, formatDocTypeLabel } from '../../../shared/constants';
 import {
   getConflictingRuleMapForDoc,
   getEffectiveDocRules,
   isRuleDisabled,
+  isWaiverExpired,
   makeRuleKey,
 } from '../../../shared/rules';
 import type {
@@ -39,7 +40,11 @@ interface SpecCardProps {
     ruleType: 'MUST' | 'MUST_NOT',
     ruleText: string,
     enabled: boolean,
-    reason?: string
+    options?: {
+      reason?: string;
+      expiresInDays?: number;
+      createFollowUpTicket?: boolean;
+    }
   ) => void;
   onRemove: (pageId: string) => void;
 }
@@ -123,6 +128,8 @@ export const SpecCard: React.FC<SpecCardProps> = ({
     key: string;
   } | null>(null);
   const [waiverReason, setWaiverReason] = useState('');
+  const [expiresIn14d, setExpiresIn14d] = useState(true);
+  const [createFollowUp, setCreateFollowUp] = useState(false);
 
   const eff = getEffectiveDocRules(doc, disabledRules);
   const totalRules = doc.mustRules.length + doc.mustNotRules.length;
@@ -165,6 +172,8 @@ export const SpecCard: React.FC<SpecCardProps> = ({
       } else {
         setPendingWaiver({ ruleType, ruleText: rule, key: ruleKey });
         setWaiverReason('');
+        setExpiresIn14d(true);
+        setCreateFollowUp(false);
       }
     };
 
@@ -190,18 +199,26 @@ export const SpecCard: React.FC<SpecCardProps> = ({
             value={waiverReason}
             onChange={(e) => setWaiverReason(String(e.target?.value ?? ''))}
           />
+          <Checkbox
+            label={`Temporary waiver — expires in ${DEFAULT_WAIVER_EXPIRY_DAYS} days`}
+            isChecked={expiresIn14d}
+            onChange={(e) => setExpiresIn14d(Boolean(e.target?.checked))}
+          />
+          <Checkbox
+            label="Auto-create Tech Debt follow-up Jira ticket"
+            isChecked={createFollowUp}
+            onChange={(e) => setCreateFollowUp(Boolean(e.target?.checked))}
+          />
           <Inline space="space.075">
             <Button
               appearance="primary"
               isDisabled={busy || !waiverReason.trim()}
               onClick={() => {
-                onToggleRule(
-                  doc.pageId,
-                  ruleType,
-                  rule,
-                  false,
-                  waiverReason.trim()
-                );
+                onToggleRule(doc.pageId, ruleType, rule, false, {
+                  reason: waiverReason.trim(),
+                  expiresInDays: expiresIn14d ? DEFAULT_WAIVER_EXPIRY_DAYS : undefined,
+                  createFollowUpTicket: createFollowUp,
+                });
                 setPendingWaiver(null);
                 setWaiverReason('');
               }}
@@ -230,12 +247,27 @@ export const SpecCard: React.FC<SpecCardProps> = ({
     ) : null;
 
     if (!matchingConflicts || matchingConflicts.length === 0) {
+      const expired = waiverRecord ? isWaiverExpired(waiverRecord) : false;
       if (!checked && !waiverPrompt) {
         return (
           <Box key={`${ruleType}-${idx}`} xcss={waivedRuleStyle}>
             <Stack space="space.050">
               <Inline space="space.075" alignBlock="center">
-                <Lozenge appearance="moved">WAIVED</Lozenge>
+                <Lozenge appearance={expired ? 'removed' : 'moved'} isBold={expired}>
+                  {expired ? 'WAIVER EXPIRED' : 'WAIVED'}
+                </Lozenge>
+                {waiverRecord?.expiresAt && (
+                  <Lozenge appearance={expired ? 'removed' : 'default'}>
+                    {expired
+                      ? `Expired ${waiverRecord.expiresAt.slice(0, 10)}`
+                      : `Expires ${waiverRecord.expiresAt.slice(0, 10)}`}
+                  </Lozenge>
+                )}
+                {waiverRecord?.followUpIssueKey && (
+                  <Lozenge appearance="new">
+                    {`Follow-up: ${waiverRecord.followUpIssueKey}`}
+                  </Lozenge>
+                )}
                 <Text>
                   {waiverRecord
                     ? `By ${waiverRecord.waivedByName ?? waiverRecord.waivedByAccountId} · ${waiverRecord.waivedAt.slice(0, 10)}`

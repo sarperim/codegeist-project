@@ -141,8 +141,17 @@ resolver.define('pinDoc', async (req): Promise<PanelStateResponse> => {
 });
 
 resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey, pageId, ruleType, ruleText, enabled, reason } = (req.payload ??
-    {}) as {
+  const {
+    issueKey,
+    projectKey,
+    pageId,
+    ruleType,
+    ruleText,
+    enabled,
+    reason,
+    expiresInDays,
+    createFollowUpTicket,
+  } = (req.payload ?? {}) as {
     issueKey?: string;
     projectKey?: string;
     pageId?: string;
@@ -150,6 +159,8 @@ resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
     ruleText?: string;
     enabled?: boolean;
     reason?: string;
+    expiresInDays?: number;
+    createFollowUpTicket?: boolean;
   };
   if (!issueKey || !pageId || !ruleType || !ruleText || typeof enabled !== 'boolean') {
     throw new Error('issueKey, pageId, ruleType, ruleText, and enabled are required');
@@ -166,7 +177,13 @@ resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
     ruleType,
     ruleText,
     enabled,
-    { reason, accountId, displayName }
+    {
+      reason,
+      accountId,
+      displayName,
+      expiresInDays,
+      createFollowUpTicket,
+    }
   );
   const settings = await getProjectSettings(state.projectKey);
   return buildPanelResponse(state, settings);

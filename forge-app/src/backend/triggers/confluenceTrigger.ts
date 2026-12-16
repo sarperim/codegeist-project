@@ -1,5 +1,8 @@
+import { SPECGUARD_ISSUE_PROPERTY_KEY } from '../../shared/constants';
+import { buildSpecGuardEntityProperty } from '../../shared/rules';
 import { getLatestPageVersions, getPageById } from '../services/confluenceService';
 import { markPageDriftAcrossStates } from '../services/hubService';
+import { setIssueEntityProperty } from '../services/jiraApiService';
 import { listAllIssueStates, saveIssueState } from '../services/kvsService';
 import { extractRules } from '../services/scoringService';
 
@@ -69,6 +72,11 @@ export async function confluenceTriggerHandler(
     updatedRules
   );
   for (const state of updatedStates) {
-    await saveIssueState(state.issueKey, state);
+    const saved = await saveIssueState(state.issueKey, state);
+    await setIssueEntityProperty(
+      saved.issueKey,
+      SPECGUARD_ISSUE_PROPERTY_KEY,
+      buildSpecGuardEntityProperty(saved)
+    );
   }
 }

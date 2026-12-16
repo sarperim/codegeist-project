@@ -1,23 +1,29 @@
 import {
   computeSpecDriftDiff,
+  detectHighRiskKeywords,
   getEffectiveDocRules,
+  getExpiredWaivers,
   hasDocDrift,
   hasRuleLevelChanges,
   isComplianceReportOutdated,
   isTicketImplemented,
+  isWaiverExpired,
 } from '../../shared/rules';
 import type {
   ConfluenceCandidate,
   ConfluenceMacroResponse,
   HubComplianceAuditItem,
   HubConflictTriageItem,
+  HubExpiredWaiverItem,
   HubOverviewResponse,
   HubRuleStats,
   HubShippedDriftItem,
   HubSpecSummary,
   HubTicketSummary,
+  HubUncoveredRiskTicket,
   HubUnlinkedSpec,
   HubWaiverAuditItem,
+  HubWaiverHotspot,
   IssueSpecState,
   IssueStatusCategory,
   SpecDriftRuleDiff,
@@ -71,6 +77,15 @@ export function buildHubOverview(
       { summary?: string; statusName?: string; statusCategory?: IssueStatusCategory }
     >;
     catalogCandidates?: ConfluenceCandidate[];
+    recentProjectIssues?: Array<{
+      issueKey: string;
+      projectKey: string;
+      summary: string;
+      descriptionText: string;
+      statusName?: string;
+      statusCategory?: IssueStatusCategory;
+    }>;
+    nowIso?: string;
   }
 ): HubOverviewResponse {
   const normalizedFilter = projectKeyFilter?.trim().toUpperCase() || undefined;
@@ -94,11 +109,25 @@ export function buildHubOverview(
     }
   >();
 
+  const nowIso = options?.nowIso ?? new Date().toISOString();
   const tickets: HubTicketSummary[] = [];
   const conflictQueue: HubConflictTriageItem[] = [];
   const shippedDriftQueue: HubShippedDriftItem[] = [];
+  const expiredWaiverQueue: HubExpiredWaiverItem[] = [];
   const waivers: HubWaiverAuditItem[] = [];
   const complianceReports: HubComplianceAuditItem[] = [];
+  const hotspotMap = new Map<
+    string,
+    {
+      pageId: string;
+      docTitle: string;
+      ruleKey: string;
+      ruleType: 'MUST' | 'MUST_NOT';
+      ruleText: string;
+      ticketKeys: Set<string>;
+      expiredCount: number;
+    }
+  >();
   let activeRulesEnforced = 0;
   let waivedRulesCount = 0;
   let customRulesCount = 0;
@@ -200,19 +229,65 @@ export function buildHubOverview(
       }
 
       const pageWaivers = state.ruleWaivers?.[doc.pageId] ?? [];
+      const disabledForDoc = new Set(state.disabledRules?.[doc.pageId] ?? []);
       for (const w of pageWaivers) {
+        const isActiveWaiver = disabledForDoc.has(w.ruleKey);
+        const expired = isActiveWaiver && isWaiverExpired(w, nowIso);
+        const actor = w.waivedByName ?? w.waivedByAccountId;
         waivers.push({
           issueKey: state.issueKey,
           projectKey: state.projectKey,
           pageId: doc.pageId,
           docTitle: doc.title,
+          ruleKey: w.ruleKey,
           ruleType: w.ruleType,
           ruleText: w.ruleText,
           reason: w.reason,
-          waivedBy: w.waivedByName ?? w.waivedByAccountId,
+          waivedBy: actor,
           waivedAt: w.waivedAt,
+          expiresAt: w.expiresAt,
+          isExpired: expired,
+          followUpIssueKey: w.followUpIssueKey,
         });
+
+        if (isActiveWaiver) {
+          const hotspotKey = `${doc.pageId}::${w.ruleKey}`;
+          const existingHotspot = hotspotMap.get(hotspotKey);
+          if (!existingHotspot) {
+            hotspotMap.set(hotspotKey, {
+              pageId: doc.pageId,
+              docTitle: doc.title,
+              ruleKey: w.ruleKey,
+              ruleType: w.ruleType,
+              ruleText: w.ruleText,
+              ticketKeys: new Set([state.issueKey]),
+              expiredCount: expired ? 1 : 0,
+            });
+          } else {
+            existingHotspot.ticketKeys.add(state.issueKey);
+            if (expired) {
+              existingHotspot.expiredCount += 1;
+            }
+          }
+        }
       }
+    }
+
+    const expiredForTicket = getExpiredWaivers(state, nowIso);
+    for (const ew of expiredForTicket) {
+      expiredWaiverQueue.push({
+        issueKey: state.issueKey,
+        projectKey: state.projectKey,
+        issueSummary,
+        pageId: ew.pageId,
+        docTitle: ew.docTitle,
+        ruleType: ew.waiver.ruleType,
+        ruleText: ew.waiver.ruleText,
+        reason: ew.waiver.reason,
+        waivedBy: ew.waiver.waivedByName ?? ew.waiver.waivedByAccountId,
+        expiresAt: ew.waiver.expiresAt!.slice(0, 10),
+        followUpIssueKey: ew.waiver.followUpIssueKey,
+      });
     }
 
     for (const alert of highConflicts) {
@@ -259,6 +334,7 @@ export function buildHubOverview(
       hasShippedDrift: driftPageIds.length > 0 && implemented,
       complianceOutdated,
       waivedRuleCount,
+      expiredWaiverCount: expiredForTicket.length,
       auditLevel: state.auditLevel,
       syncedTarget: state.syncedTarget,
       complianceStatus: state.latestComplianceReport?.overallStatus ?? 'PENDING',
@@ -331,6 +407,9 @@ export function buildHubOverview(
     if (b.activeConflictCount !== a.activeConflictCount) {
       return b.activeConflictCount - a.activeConflictCount;
     }
+    if (b.expiredWaiverCount !== a.expiredWaiverCount) {
+      return b.expiredWaiverCount - a.expiredWaiverCount;
+    }
     if (b.driftCount !== a.driftCount) {
       return b.driftCount - a.driftCount;
     }
@@ -340,10 +419,48 @@ export function buildHubOverview(
   waivers.sort((a, b) => b.waivedAt.localeCompare(a.waivedAt));
   complianceReports.sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
 
+  const waiverHotspots: HubWaiverHotspot[] = Array.from(hotspotMap.values())
+    .filter((h) => h.ticketKeys.size >= 2)
+    .map((h) => ({
+      pageId: h.pageId,
+      docTitle: h.docTitle,
+      ruleKey: h.ruleKey,
+      ruleType: h.ruleType,
+      ruleText: h.ruleText,
+      waiverCount: h.ticketKeys.size,
+      expiredCount: h.expiredCount,
+      ticketKeys: Array.from(h.ticketKeys).sort(),
+    }))
+    .sort((a, b) => b.waiverCount - a.waiverCount);
+
+  const statesByKey = new Map(states.map((s) => [s.issueKey.toUpperCase(), s]));
+  const uncoveredHighRiskTickets: HubUncoveredRiskTicket[] = (
+    options?.recentProjectIssues ?? []
+  )
+    .filter((issue) => {
+      if (normalizedFilter && issue.projectKey.toUpperCase() !== normalizedFilter) {
+        return false;
+      }
+      const existing = statesByKey.get(issue.issueKey.toUpperCase());
+      return !existing || existing.docs.length === 0;
+    })
+    .map((issue) => ({
+      issueKey: issue.issueKey,
+      projectKey: issue.projectKey,
+      summary: issue.summary,
+      statusName: issue.statusName,
+      statusCategory: issue.statusCategory,
+      matchedRiskKeywords: detectHighRiskKeywords(
+        `${issue.summary}\n${issue.descriptionText}`
+      ),
+    }))
+    .filter((item) => item.matchedRiskKeywords.length > 0);
+
   const healthyCount = tickets.filter(
     (t) =>
       t.activeConflictCount === 0 &&
       t.driftCount === 0 &&
+      t.expiredWaiverCount === 0 &&
       t.complianceStatus !== 'FAILED'
   ).length;
   const complianceScore =
@@ -378,12 +495,17 @@ export function buildHubOverview(
       driftSpecs: specs.filter((s) => s.hasDrift).length,
       shippedDriftTickets: tickets.filter((t) => t.hasShippedDrift).length,
       waivers: waivers.length,
+      expiredWaivers: expiredWaiverQueue.length,
+      uncoveredHighRiskTickets: uncoveredHighRiskTickets.length,
       verifiedTickets: tickets.filter((t) => t.complianceStatus === 'PASSED').length,
     },
     specs,
     tickets,
     conflictQueue,
     shippedDriftQueue,
+    expiredWaiverQueue,
+    waiverHotspots,
+    uncoveredHighRiskTickets,
     unlinkedSpecs,
     ruleStats,
     waivers,

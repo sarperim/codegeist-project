@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { formatExecutiveGovernanceReport } from '../../../shared/governanceReport';
-import { computeSpecDriftDiff, makeRuleKey } from '../../../shared/rules';
+import {
+  buildSpecGuardEntityProperty,
+  computeSpecDriftDiff,
+  makeRuleKey,
+} from '../../../shared/rules';
 import type { IssueSpecState } from '../../../shared/types';
 import {
   buildConfluenceMacroStatus,
@@ -139,6 +143,8 @@ describe('hubService', () => {
       driftSpecs: 1,
       shippedDriftTickets: 0,
       waivers: 1,
+      expiredWaivers: 0,
+      uncoveredHighRiskTickets: 0,
       verifiedTickets: 1,
     });
     expect(overview.specs[0].pageId).toBe('102');
@@ -271,5 +277,64 @@ describe('hubService', () => {
     expect(opsMacro.status).toBe('SHIPPED_DRIFT');
     expect(opsMacro.addedRuleCount).toBe(2);
     expect(opsMacro.removedRuleCount).toBe(0);
+  });
+
+  it('tracks expired waivers, most-waived hotspots, uncovered high-risk tickets, and JQL entity properties', () => {
+    const states = sampleStates();
+    const ruleText = 'Expose new REST endpoints on the public API gateway.';
+    const ruleKey = makeRuleKey('MUST_NOT', ruleText);
+    states[0].ruleWaivers!['102'][0].expiresAt = '2026-12-10';
+    states[0].ruleWaivers!['102'][0].followUpIssueKey = 'PROJ-99';
+
+    // Second ticket waiving the exact same rule to trigger a hotspot
+    states[1].docs.push({
+      ...states[0].docs[1],
+      latestPageVersion: 1,
+      pageVersion: 1,
+    });
+    states[1].disabledRules = { '102': [ruleKey] };
+    states[1].ruleWaivers = {
+      '102': [
+        {
+          ruleKey,
+          ruleType: 'MUST_NOT',
+          ruleText,
+          reason: 'Legacy gateway exemption',
+          waivedByAccountId: 'acc-2',
+          waivedByName: 'Alice',
+          waivedAt: '2026-12-15T00:00:00.000Z',
+          expiresAt: '2026-12-30',
+        },
+      ],
+    };
+
+    const overview = buildHubOverview(states, undefined, {
+      nowIso: '2026-12-16T12:00:00.000Z',
+      recentProjectIssues: [
+        {
+          issueKey: 'PROJ-88',
+          projectKey: 'PROJ',
+          summary: 'Implement OAuth payment webhook token rotation',
+          descriptionText: 'Handle PII and billing secrets securely.',
+          statusName: 'In Progress',
+          statusCategory: 'indeterminate',
+        },
+      ],
+    });
+
+    expect(overview.totals.expiredWaivers).toBe(1);
+    expect(overview.totals.uncoveredHighRiskTickets).toBe(1);
+    expect(overview.expiredWaiverQueue).toHaveLength(1);
+    expect(overview.expiredWaiverQueue[0].followUpIssueKey).toBe('PROJ-99');
+    expect(overview.waiverHotspots).toHaveLength(1);
+    expect(overview.waiverHotspots[0].waiverCount).toBe(2);
+    expect(overview.uncoveredHighRiskTickets[0].issueKey).toBe('PROJ-88');
+    expect(overview.uncoveredHighRiskTickets[0].matchedRiskKeywords).toContain('oauth');
+    expect(overview.uncoveredHighRiskTickets[0].matchedRiskKeywords).toContain('payment');
+
+    const jqlProp = buildSpecGuardEntityProperty(states[0], '2026-12-16T12:00:00.000Z');
+    expect(jqlProp.status).toBe('CONFLICT');
+    expect(jqlProp.expiredWaiverCount).toBe(1);
+    expect(jqlProp.nextWaiverExpiry).toBe('2026-12-10');
   });
 });

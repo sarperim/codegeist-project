@@ -1,9 +1,11 @@
-import { REMOTELINK_PREFIX } from '../../shared/constants';
+import { REMOTELINK_PREFIX, SPECGUARD_ISSUE_PROPERTY_KEY } from '../../shared/constants';
 import { formatAgentContextMarkdown } from '../../shared/formatting';
+import { buildSpecGuardEntityProperty } from '../../shared/rules';
 import type { IssueSpecState, ProjectSettings } from '../../shared/types';
 import {
   deleteRemoteLinkByGlobalId,
   getRemoteLinks,
+  setIssueEntityProperty,
   updateCustomField,
   upsertManagedComment,
   upsertRemoteLink,
@@ -72,6 +74,13 @@ export async function syncIssueToJira(
       syncedTarget = 'MANAGED_COMMENT';
     }
   }
+
+  // 3. Mirror structured summary into Jira Issue Property for native JQL indexing
+  await setIssueEntityProperty(
+    state.issueKey,
+    SPECGUARD_ISSUE_PROPERTY_KEY,
+    buildSpecGuardEntityProperty(state)
+  );
 
   return {
     ...state,

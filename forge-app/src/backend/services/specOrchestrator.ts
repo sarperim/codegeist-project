@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  addDaysIsoDate,
   computeSpecDriftDiff,
   hasDocDrift,
   makeRuleKey,
@@ -12,11 +13,13 @@ import type {
   CustomTicketRule,
   IssueSpecState,
   MatchedDocResult,
+  MigrateSupersedeResponse,
   ProjectSettings,
   RuleWaiverRecord,
 } from '../../shared/types';
 import { detectConflicts } from './conflictService';
 import {
+  findReplacementPage,
   getLatestPageVersions,
   getPageById,
   searchCandidatePages,
@@ -25,6 +28,7 @@ import {
 import { DEMO_SEED_PAGES, type DemoSeedTicket } from './demoSeedData';
 import {
   createDriftRemediationTicket,
+  createTechDebtFollowUpTicket,
   getIssue,
   getIssueMetadataByKeys,
   transitionIssueToDone,
@@ -33,6 +37,7 @@ import { syncIssueToJira } from './jiraSyncService';
 import {
   getIssueState,
   getProjectSettings,
+  listAllIssueStates,
   saveIssueState,
 } from './kvsService';
 import { computeSourceHash, mergeIssueDocs } from './mergeService';
@@ -422,7 +427,13 @@ export async function toggleIssueRule(
   ruleType: 'MUST' | 'MUST_NOT',
   ruleText: string,
   enabled: boolean,
-  audit?: { reason?: string; accountId?: string; displayName?: string }
+  audit?: {
+    reason?: string;
+    accountId?: string;
+    displayName?: string;
+    expiresInDays?: number;
+    createFollowUpTicket?: boolean;
+  }
 ): Promise<IssueSpecState> {
   const existing = await getIssueState(issueKey);
   if (!existing) {
@@ -441,16 +452,44 @@ export async function toggleIssueRule(
     currentForPage.delete(key);
   } else {
     currentForPage.add(key);
+    const cleanReason =
+      (audit?.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) ||
+      'Ticket exception granted';
+    const expiresAt =
+      audit?.expiresInDays && audit.expiresInDays > 0
+        ? addDaysIsoDate(audit.expiresInDays)
+        : undefined;
+
+    let followUpIssueKey: string | undefined;
+    if (audit?.createFollowUpTicket) {
+      const docTitle =
+        existing.docs.find((d) => d.pageId === pageId)?.title ?? `Page ${pageId}`;
+      try {
+        const created = await createTechDebtFollowUpTicket({
+          projectKey,
+          parentIssueKey: existing.issueKey,
+          specTitle: docTitle,
+          ruleType,
+          ruleText,
+          reason: cleanReason,
+          expiresAt,
+        });
+        followUpIssueKey = created.createdKey;
+      } catch (err) {
+        console.warn(`Tech debt follow-up ticket creation failed for ${issueKey}:`, err);
+      }
+    }
+
     waiversForPage.push({
       ruleKey: key,
       ruleType,
       ruleText,
-      reason:
-        (audit?.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) ||
-        'Ticket exception granted',
+      reason: cleanReason,
       waivedByAccountId: audit?.accountId ?? 'unknown',
       waivedByName: audit?.displayName,
       waivedAt: new Date().toISOString(),
+      expiresAt,
+      followUpIssueKey,
     });
   }
 
@@ -862,4 +901,106 @@ export async function applyDemoTicketPreset(
   };
   nextState = await syncIssueToJira(nextState, settings);
   return saveIssueState(issueKey, nextState);
+}
+
+
+export async function migrateSupersededSpec(
+  oldPageId: string,
+  projectKeyFilter?: string
+): Promise<MigrateSupersedeResponse> {
+  const normalizedFilter = projectKeyFilter?.trim().toUpperCase();
+  const states = await listAllIssueStates(100);
+  const affectedStates = states.filter((s) => {
+    if (normalizedFilter && s.projectKey.toUpperCase() !== normalizedFilter) {
+      return false;
+    }
+    return s.docs.some((d) => d.pageId === oldPageId);
+  });
+
+  if (affectedStates.length === 0) {
+    throw new Error(`No tracked tickets reference spec ${oldPageId}.`);
+  }
+
+  const oldDoc = affectedStates[0].docs.find((d) => d.pageId === oldPageId)!;
+  const supersededByRef = oldDoc.supersededByRef;
+  if (!supersededByRef) {
+    throw new Error(`"${oldDoc.title}" does not declare a replacement spec (Superseded by ...).`);
+  }
+
+  const firstSettings = await getProjectSettings(affectedStates[0].projectKey);
+  const replacement = await findReplacementPage(
+    firstSettings,
+    supersededByRef,
+    oldPageId
+  );
+  if (!replacement) {
+    throw new Error(
+      `Could not locate replacement Confluence page matching "${supersededByRef}".`
+    );
+  }
+
+  const newDocBase = evaluateSingleCandidate(
+    replacement,
+    'MANUAL_PIN',
+    100,
+    `Migrated from superseded "${oldDoc.title}".`
+  );
+
+  const liveMeta = await getIssueMetadataByKeys(
+    affectedStates.map((s) => s.issueKey)
+  );
+
+  const migratedTicketKeys: string[] = [];
+  const skippedTicketKeys: string[] = [];
+
+  for (const state of affectedStates) {
+    const statusCategory =
+      liveMeta[state.issueKey.toUpperCase()]?.statusCategory ??
+      state.issueStatusCategory;
+    if (statusCategory === 'done') {
+      skippedTicketKeys.push(state.issueKey);
+      continue;
+    }
+
+    const removedPageIds = Array.from(
+      new Set([...state.removedPageIds, oldPageId])
+    ).filter((id) => id !== replacement.pageId);
+    const pinnedPageIds = Array.from(
+      new Set([
+        ...state.pinnedPageIds.filter((id) => id !== oldPageId),
+        replacement.pageId,
+      ])
+    );
+
+    const remainingDocs = state.docs.filter(
+      (d) => d.pageId !== oldPageId && d.pageId !== replacement.pageId
+    );
+    const docs = [newDocBase, ...remainingDocs];
+    const conflicts = detectConflicts(
+      docs,
+      state.conflicts,
+      state.disabledRules,
+      state.resolvedConflictIds
+    );
+
+    const settings = await getProjectSettings(state.projectKey);
+    let nextState: IssueSpecState = {
+      ...state,
+      docs,
+      conflicts,
+      pinnedPageIds,
+      removedPageIds,
+    };
+    nextState = await syncIssueToJira(nextState, settings);
+    await saveIssueState(state.issueKey, nextState);
+    migratedTicketKeys.push(state.issueKey);
+  }
+
+  return {
+    oldPageId,
+    newPageId: replacement.pageId,
+    newPageTitle: replacement.title,
+    migratedTicketKeys,
+    skippedTicketKeys,
+  };
 }

@@ -4,6 +4,7 @@ import { formatExecutiveGovernanceReport } from '../../../src/shared/governanceR
 import type {
   CreateRemediationResponse,
   HubOverviewResponse,
+  MigrateSupersedeResponse,
 } from '../../../src/shared/types';
 import { DependencyMap } from './components/DependencyMap';
 
@@ -21,7 +22,13 @@ async function invokeHub<T>(
 }
 
 type HubTab = 'map' | 'governance' | 'audit';
-type HealthFilter = 'ALL' | 'CONFLICT' | 'SHIPPED_DRIFT' | 'DRIFT';
+type HealthFilter =
+  | 'ALL'
+  | 'CONFLICT'
+  | 'SHIPPED_DRIFT'
+  | 'EXPIRED_WAIVER'
+  | 'DRIFT'
+  | 'UNCOVERED_RISK';
 
 function formatDocType(docType: string): string {
   switch (docType) {
@@ -288,6 +295,36 @@ export default function App() {
     }
   };
 
+  const handleMigrateSuperseded = async (oldPageId: string): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await invokeHub<{
+        migration: MigrateSupersedeResponse;
+        overview: HubOverviewResponse;
+      }>('migrateSupersededSpec', {
+        oldPageId,
+        projectKey: projectFilter || undefined,
+      });
+      setData(res.overview);
+      setSelectedPageId(res.migration.newPageId);
+      setNotice(
+        `Migrated ${res.migration.migratedTicketKeys.length} active ticket(s) to "${res.migration.newPageTitle}"${
+          res.migration.skippedTicketKeys.length > 0
+            ? ` (skipped ${res.migration.skippedTicketKeys.length} Done ticket(s))`
+            : ''
+        }.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Supersede migration failed.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCopyReport = async (): Promise<void> => {
     if (!data) return;
     const md = formatExecutiveGovernanceReport(data);
@@ -313,7 +350,9 @@ export default function App() {
   const filteredTickets = (data?.tickets ?? []).filter((t) => {
     if (healthFilter === 'CONFLICT' && t.activeConflictCount === 0) return false;
     if (healthFilter === 'SHIPPED_DRIFT' && !t.hasShippedDrift) return false;
+    if (healthFilter === 'EXPIRED_WAIVER' && t.expiredWaiverCount === 0) return false;
     if (healthFilter === 'DRIFT' && t.driftCount === 0) return false;
+    if (healthFilter === 'UNCOVERED_RISK') return false;
     return true;
   });
 
@@ -328,8 +367,12 @@ export default function App() {
     activeFilterParts.push('Conflicts Only');
   } else if (healthFilter === 'SHIPPED_DRIFT') {
     activeFilterParts.push('Shipped Drift Only');
+  } else if (healthFilter === 'EXPIRED_WAIVER') {
+    activeFilterParts.push('Expired Waivers Only');
   } else if (healthFilter === 'DRIFT') {
     activeFilterParts.push('Spec Drift Only');
+  } else if (healthFilter === 'UNCOVERED_RISK') {
+    activeFilterParts.push('Uncovered High-Risk');
   }
   const activeFilterLabel =
     activeFilterParts.length > 0 ? activeFilterParts.join(' · ') : null;
@@ -462,6 +505,26 @@ export default function App() {
           <div className="sg-kpi-value">{data?.totals.waivers ?? 0}</div>
         </div>
         <div className="sg-kpi-card">
+          <div className="sg-kpi-label">Expired Waivers</div>
+          <div
+            className={`sg-kpi-value ${
+              (data?.totals.expiredWaivers ?? 0) > 0 ? 'sg-kpi-danger' : ''
+            }`}
+          >
+            {data?.totals.expiredWaivers ?? 0}
+          </div>
+        </div>
+        <div className="sg-kpi-card">
+          <div className="sg-kpi-label">Uncovered Risk</div>
+          <div
+            className={`sg-kpi-value ${
+              (data?.totals.uncoveredHighRiskTickets ?? 0) > 0 ? 'sg-kpi-warning' : ''
+            }`}
+          >
+            {data?.totals.uncoveredHighRiskTickets ?? 0}
+          </div>
+        </div>
+        <div className="sg-kpi-card">
           <div className="sg-kpi-label">Agent Verified</div>
           <div className="sg-kpi-value sg-kpi-success">
             {data?.totals.verifiedTickets ?? 0}
@@ -514,7 +577,15 @@ export default function App() {
               ))}
             </div>
             <div className="sg-chip-row">
-              {(['ALL', 'CONFLICT', 'SHIPPED_DRIFT', 'DRIFT'] as HealthFilter[]).map((hf) => (
+              {(
+                [
+                  'ALL',
+                  'CONFLICT',
+                  'SHIPPED_DRIFT',
+                  'EXPIRED_WAIVER',
+                  'DRIFT',
+                ] as HealthFilter[]
+              ).map((hf) => (
                 <button
                   key={hf}
                   type="button"
@@ -527,7 +598,9 @@ export default function App() {
                       ? 'Conflicts Only'
                       : hf === 'SHIPPED_DRIFT'
                         ? 'Shipped Drift Only'
-                        : 'Spec Drift Only'}
+                        : hf === 'EXPIRED_WAIVER'
+                          ? 'Expired Waivers'
+                          : 'Spec Drift Only'}
                 </button>
               ))}
             </div>
@@ -688,6 +761,19 @@ export default function App() {
                   >
                     {busy ? 'Re-syncing...' : 'Re-sync Affected Tickets'}
                   </button>
+                  {selectedSpec.lifecycleStatus === 'SUPERSEDED' &&
+                    selectedSpec.supersededByRef && (
+                      <button
+                        type="button"
+                        className="sg-btn"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleMigrateSuperseded(selectedSpec.pageId)
+                        }
+                      >
+                        {`Migrate Active Tickets → ${selectedSpec.supersededByRef}`}
+                      </button>
+                    )}
                 </>
               ) : (
                 <div className="sg-empty">
@@ -754,7 +840,7 @@ export default function App() {
                 {unlinkedSpecs.length > 0 && (
                   <div className="sg-coverage-card">
                     <strong style={{ fontSize: 13 }}>
-                      Dormant Confluence Specs ({unlinkedSpecs.length} unlinked)
+                      Orphaned Specs ({unlinkedSpecs.length} with 0 tickets)
                     </strong>
                     {unlinkedSpecs.slice(0, 6).map((u) => (
                       <div key={u.pageId} style={{ fontSize: 12.5 }}>
@@ -781,6 +867,143 @@ export default function App() {
 
       {tab === 'governance' && (
         <section className="sg-surface">
+          <div className="sg-filter-bar">
+            <div className="sg-chip-row">
+              {(
+                [
+                  'ALL',
+                  'CONFLICT',
+                  'SHIPPED_DRIFT',
+                  'EXPIRED_WAIVER',
+                  'DRIFT',
+                  'UNCOVERED_RISK',
+                ] as HealthFilter[]
+              ).map((hf) => (
+                <button
+                  key={`gov-${hf}`}
+                  type="button"
+                  className={`sg-chip ${healthFilter === hf ? 'active' : ''}`}
+                  onClick={() => setHealthFilter(hf)}
+                >
+                  {hf === 'ALL'
+                    ? 'All Tickets'
+                    : hf === 'CONFLICT'
+                      ? 'Conflicts'
+                      : hf === 'SHIPPED_DRIFT'
+                        ? 'Shipped Drift'
+                        : hf === 'EXPIRED_WAIVER'
+                          ? 'Expired Waivers'
+                          : hf === 'DRIFT'
+                            ? 'Spec Drift'
+                            : `Uncovered High-Risk (${data?.totals.uncoveredHighRiskTickets ?? 0})`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {(data?.expiredWaiverQueue.length ?? 0) > 0 && (
+            <div className="sg-triage-card">
+              <strong style={{ fontSize: 13.5, color: 'var(--ds-text-danger, #ae2e24)' }}>
+                Expired Rule Waivers ({data?.expiredWaiverQueue.length} expired)
+              </strong>
+              {data?.expiredWaiverQueue.map((ew, idx) => (
+                <div key={`ew-${ew.issueKey}-${ew.pageId}-${idx}`} className="sg-triage-item">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div>
+                      <button
+                        type="button"
+                        className="sg-link"
+                        onClick={() => handleOpenTicket(ew.issueKey)}
+                      >
+                        {ew.issueKey}
+                      </button>
+                      {ew.issueSummary && (
+                        <span style={{ fontSize: 12.5, fontWeight: 500 }}>
+                          {' '}
+                          — {ew.issueSummary}
+                        </span>
+                      )}{' '}
+                      <span className="sg-lozenge sg-loz-danger">
+                        Expired {ew.expiresAt}
+                      </span>{' '}
+                      {ew.followUpIssueKey && (
+                        <button
+                          type="button"
+                          className="sg-lozenge sg-loz-info"
+                          style={{ border: 'none', cursor: 'pointer' }}
+                          onClick={() => handleOpenTicket(ew.followUpIssueKey!)}
+                        >
+                          Follow-up: {ew.followUpIssueKey}
+                        </button>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 12.5 }}>
+                      <strong>{ew.docTitle}</strong> ({ew.ruleType}): {ew.ruleText}
+                    </span>
+                    <span className="sg-subtitle">
+                      Waived by {ew.waivedBy} · Reason: &ldquo;{ew.reason}&rdquo;
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="sg-btn"
+                    onClick={() => handleOpenTicket(ew.issueKey)}
+                  >
+                    Open
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {(data?.uncoveredHighRiskTickets.length ?? 0) > 0 &&
+            (healthFilter === 'ALL' || healthFilter === 'UNCOVERED_RISK') && (
+              <div className="sg-coverage-card" style={{ marginBottom: 14 }}>
+                <strong style={{ fontSize: 13.5 }}>
+                  Shadow Architecture — Uncovered High-Risk Tickets (
+                  {data?.uncoveredHighRiskTickets.length} with 0 linked specs)
+                </strong>
+                {data?.uncoveredHighRiskTickets.map((u) => (
+                  <div key={`risk-${u.issueKey}`} className="sg-triage-item">
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div>
+                        <button
+                          type="button"
+                          className="sg-link"
+                          onClick={() => handleOpenTicket(u.issueKey)}
+                        >
+                          {u.issueKey}
+                        </button>{' '}
+                        {u.statusName && (
+                          <span className="sg-lozenge sg-loz-default">
+                            {u.statusName}
+                          </span>
+                        )}{' '}
+                        <span style={{ fontSize: 12.5, fontWeight: 500 }}>
+                          {u.summary}
+                        </span>
+                      </div>
+                      <div className="sg-spec-pills">
+                        {u.matchedRiskKeywords.map((kw) => (
+                          <span key={kw} className="sg-lozenge sg-loz-warning">
+                            Risk: {kw}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="sg-btn sg-btn-primary"
+                      disabled={busy}
+                      onClick={() => void handleResyncTicket(u.issueKey)}
+                    >
+                      Scan &amp; Govern
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
           {(data?.shippedDriftQueue.length ?? 0) > 0 && (
             <div className="sg-triage-card">
               <strong style={{ fontSize: 13.5, color: 'var(--ds-text-danger, #ae2e24)' }}>
@@ -1039,7 +1262,16 @@ export default function App() {
                             : 'Current'}
                       </span>
                     </td>
-                    <td>{t.waivedRuleCount}</td>
+                    <td>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                        <span>{t.waivedRuleCount}</span>
+                        {t.expiredWaiverCount > 0 && (
+                          <span className="sg-lozenge sg-loz-danger">
+                            {t.expiredWaiverCount} Expired
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                         <span
@@ -1121,6 +1353,35 @@ export default function App() {
             <h3 style={{ marginTop: 0 }}>
               Auditable Rule Waivers ({data?.waivers.length ?? 0})
             </h3>
+            {(data?.waiverHotspots.length ?? 0) > 0 && (
+              <div className="sg-coverage-card" style={{ marginBottom: 12 }}>
+                <strong style={{ fontSize: 12.5 }}>
+                  Most-Waived Rules (Hotspots — Review Spec)
+                </strong>
+                {data?.waiverHotspots.map((h) => (
+                  <div
+                    key={`hs-${h.pageId}-${h.ruleKey}`}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2,
+                      fontSize: 12,
+                    }}
+                  >
+                    <div>
+                      <span className="sg-lozenge sg-loz-danger">
+                        Hotspot · Waived {h.waiverCount}x — review spec
+                      </span>{' '}
+                      <strong>{h.docTitle}</strong> ({h.ruleType})
+                    </div>
+                    <span>{h.ruleText}</span>
+                    <span className="sg-subtitle">
+                      Tickets: {h.ticketKeys.join(', ')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             {(data?.waivers.length ?? 0) === 0 ? (
               <div className="sg-empty">
                 <span>No rule waivers recorded yet.</span>
@@ -1134,6 +1395,7 @@ export default function App() {
                         display: 'flex',
                         justifyContent: 'space-between',
                         gap: 8,
+                        flexWrap: 'wrap',
                       }}
                     >
                       <button
@@ -1143,7 +1405,32 @@ export default function App() {
                       >
                         {w.issueKey}
                       </button>
-                      <span className="sg-lozenge sg-loz-warning">{w.ruleType} WAIVED</span>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        <span
+                          className={`sg-lozenge ${
+                            w.isExpired ? 'sg-loz-danger' : 'sg-loz-warning'
+                          }`}
+                        >
+                          {w.isExpired ? `${w.ruleType} EXPIRED` : `${w.ruleType} WAIVED`}
+                        </span>
+                        {w.expiresAt && (
+                          <span className="sg-lozenge sg-loz-default">
+                            {w.isExpired
+                              ? `Expired ${w.expiresAt.slice(0, 10)}`
+                              : `Exp ${w.expiresAt.slice(0, 10)}`}
+                          </span>
+                        )}
+                        {w.followUpIssueKey && (
+                          <button
+                            type="button"
+                            className="sg-lozenge sg-loz-info"
+                            style={{ border: 'none', cursor: 'pointer' }}
+                            onClick={() => handleOpenTicket(w.followUpIssueKey!)}
+                          >
+                            Follow-up: {w.followUpIssueKey}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <strong style={{ fontSize: 12.5 }}>{w.docTitle}</strong>
                     <span style={{ fontSize: 12.5 }}>{w.ruleText}</span>

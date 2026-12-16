@@ -13,3 +13,4 @@ export {
   mcpGetChecklist,
   mcpSubmitComplianceReport,
 } from './rovo/actions';
+export { runComplianceGate } from './validator';

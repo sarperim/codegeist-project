@@ -5,6 +5,7 @@ import type {
   CreateRemediationResponse,
   HubOverviewResponse,
   IssueSpecState,
+  MigrateSupersedeResponse,
 } from '../../shared/types';
 import {
   getLatestPageVersions,
@@ -12,12 +13,16 @@ import {
   searchCandidatePages,
 } from '../services/confluenceService';
 import { buildHubOverview } from '../services/hubService';
-import { getIssueMetadataByKeys } from '../services/jiraApiService';
+import {
+  getIssueMetadataByKeys,
+  listRecentOpenProjectIssues,
+} from '../services/jiraApiService';
 import { getProjectSettings, listAllIssueStates } from '../services/kvsService';
 import { extractRules } from '../services/scoringService';
 import {
   createRemediationForDrift,
   dismissOutdatedDocs,
+  migrateSupersededSpec,
   scanIssue,
 } from '../services/specOrchestrator';
 
@@ -114,16 +119,23 @@ async function buildEnrichedHubOverview(
 ): Promise<HubOverviewResponse> {
   const states = await listAllIssueStates(100);
   const allIssueKeys = states.map((s) => s.issueKey);
+  const targetRiskProject =
+    projectKey?.trim().toUpperCase() || states[0]?.projectKey?.toUpperCase();
 
-  const [enriched, issueMetadata, catalogCandidates] = await Promise.all([
-    enrichAllStatesWithLiveVersions(states),
-    getIssueMetadataByKeys(allIssueKeys),
-    fetchCatalogForHub(states, projectKey),
-  ]);
+  const [enriched, issueMetadata, catalogCandidates, recentProjectIssues] =
+    await Promise.all([
+      enrichAllStatesWithLiveVersions(states),
+      getIssueMetadataByKeys(allIssueKeys),
+      fetchCatalogForHub(states, projectKey),
+      targetRiskProject
+        ? listRecentOpenProjectIssues(targetRiskProject, 30)
+        : Promise.resolve([]),
+    ]);
 
   return buildHubOverview(enriched, projectKey, {
     issueMetadata,
     catalogCandidates,
+    recentProjectIssues,
   });
 }
 
@@ -250,6 +262,24 @@ resolver.define(
       throw new Error('issueKey and pageId are required');
     }
     return createRemediationForDrift(issueKey, projectKey, pageId);
+  }
+);
+
+resolver.define(
+  'migrateSupersededSpec',
+  async (
+    req
+  ): Promise<{ migration: MigrateSupersedeResponse; overview: HubOverviewResponse }> => {
+    const { oldPageId, projectKey } = (req.payload ?? {}) as {
+      oldPageId?: string;
+      projectKey?: string;
+    };
+    if (!oldPageId) {
+      throw new Error('oldPageId is required');
+    }
+    const migration = await migrateSupersededSpec(oldPageId, projectKey);
+    const overview = await buildEnrichedHubOverview(projectKey);
+    return { migration, overview };
   }
 );
 

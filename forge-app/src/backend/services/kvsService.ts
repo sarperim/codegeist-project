@@ -239,6 +239,10 @@ export async function saveIssueState(
           waivedByAccountId: String(r.waivedByAccountId ?? 'unknown').slice(0, 128),
           waivedByName: r.waivedByName ? String(r.waivedByName).slice(0, 120) : undefined,
           waivedAt: String(r.waivedAt ?? new Date().toISOString()),
+          expiresAt: r.expiresAt ? String(r.expiresAt).slice(0, 10) : undefined,
+          followUpIssueKey: r.followUpIssueKey
+            ? String(r.followUpIssueKey).trim().slice(0, 40)
+            : undefined,
         }));
       if (clean.length > 0) {
         sanitizedWaivers[pageId] = clean;

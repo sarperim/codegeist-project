@@ -1,11 +1,15 @@
 import Resolver from '@forge/resolver';
 import { computeSpecDriftDiff } from '../../shared/rules';
-import type { ConfluenceMacroResponse } from '../../shared/types';
+import type {
+  ConfluenceMacroResponse,
+  MigrateSupersedeResponse,
+} from '../../shared/types';
 import { getLatestPageVersions, getPageById } from '../services/confluenceService';
 import { buildConfluenceMacroStatus } from '../services/hubService';
 import { getIssueMetadataByKeys } from '../services/jiraApiService';
 import { listAllIssueStates } from '../services/kvsService';
 import { extractRules } from '../services/scoringService';
+import { migrateSupersededSpec } from '../services/specOrchestrator';
 
 const resolver = new Resolver();
 
@@ -77,5 +81,30 @@ resolver.define('getMacroStatus', async (req): Promise<ConfluenceMacroResponse> 
 
   return buildConfluenceMacroStatus(pageId, states);
 });
+
+resolver.define(
+  'migrateSupersededSpec',
+  async (
+    req
+  ): Promise<{ migration: MigrateSupersedeResponse; macro: ConfluenceMacroResponse }> => {
+    const payload = (req.payload ?? {}) as { oldPageId?: string };
+    const extContent = (
+      req.context as { extension?: { content?: { id?: string } } } | undefined
+    )?.extension?.content;
+    const oldPageId = String(payload.oldPageId ?? extContent?.id ?? '').trim();
+    if (!oldPageId) {
+      throw new Error('oldPageId is required');
+    }
+
+    const migration = await migrateSupersededSpec(oldPageId);
+    const states = await listAllIssueStates(100);
+    const affectedKeys = states
+      .filter((s) => s.docs.some((d) => d.pageId === oldPageId))
+      .map((s) => s.issueKey);
+    const issueMetadata = await getIssueMetadataByKeys(affectedKeys);
+    const macro = buildConfluenceMacroStatus(oldPageId, states, issueMetadata);
+    return { migration, macro };
+  }
+);
 
 export const macroHandler = resolver.getDefinitions();

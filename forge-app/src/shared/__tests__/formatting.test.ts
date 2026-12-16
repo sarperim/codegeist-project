@@ -221,6 +221,34 @@ describe('formatAgentContextMarkdown', () => {
     expect(md).toContain('`+ MUST NOT:` Log SQL bind parameters');
     expect(md).toContain('OUTDATED — spec changed after verification');
   });
+
+  it('renders [EXPIRED WAIVER] warning and follow-up ticket metadata', () => {
+    const state = buildBaseState();
+    state.conflicts = [];
+    const ruleText = 'Use Drizzle ORM repositories in src/db/repositories/ for all SQL queries.';
+    const ruleKey = makeRuleKey('MUST', ruleText);
+    state.disabledRules = { '12345678': [ruleKey] };
+    state.ruleWaivers = {
+      '12345678': [
+        {
+          ruleKey,
+          ruleType: 'MUST',
+          ruleText,
+          reason: 'Temporary exemption',
+          waivedByAccountId: 'acc-1',
+          waivedByName: 'Sarp',
+          waivedAt: '2026-12-01T00:00:00.000Z',
+          expiresAt: '2026-12-05',
+          followUpIssueKey: 'PROJ-77',
+        },
+      ],
+    };
+
+    const md = formatAgentContextMarkdown(state);
+    expect(md).toContain('EXPIRED (2026-12-05)');
+    expect(md).toContain('Follow-up: PROJ-77');
+    expect(md).toContain('[EXPIRED WAIVER]');
+  });
 });
 
 describe('markdownToAdf', () => {

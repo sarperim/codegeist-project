@@ -1,8 +1,12 @@
+import { HIGH_RISK_KEYWORDS } from './constants';
 import type {
   ConflictAlert,
   IssueSpecState,
   MatchedDocResult,
+  RuleWaiverRecord,
   SpecDriftRuleDiff,
+  SpecGuardEntityProperty,
+  SpecGuardJqlStatus,
 } from './types';
 
 export const CONFLICT_TECH_TERMS = [
@@ -317,5 +321,113 @@ export function computeSpecDriftDiff(
     addedMustNot: mustNotDiff.added,
     removedMustNot: mustNotDiff.removed,
     detectedAt,
+  };
+}
+
+export function addDaysIsoDate(days: number, base = new Date()): string {
+  const next = new Date(base.getTime());
+  next.setUTCDate(next.getUTCDate() + days);
+  return next.toISOString().slice(0, 10);
+}
+
+export function isWaiverExpired(
+  waiver?: Pick<RuleWaiverRecord, 'expiresAt'>,
+  nowIso = new Date().toISOString()
+): boolean {
+  if (!waiver?.expiresAt) {
+    return false;
+  }
+  const expiryDay = waiver.expiresAt.slice(0, 10);
+  const today = nowIso.slice(0, 10);
+  return expiryDay < today;
+}
+
+export function getExpiredWaivers(
+  state: Pick<IssueSpecState, 'docs' | 'disabledRules' | 'ruleWaivers'>,
+  nowIso = new Date().toISOString()
+): Array<{ pageId: string; docTitle: string; waiver: RuleWaiverRecord }> {
+  const expired: Array<{ pageId: string; docTitle: string; waiver: RuleWaiverRecord }> = [];
+  for (const doc of state.docs) {
+    const disabledSet = new Set(state.disabledRules?.[doc.pageId] ?? []);
+    if (disabledSet.size === 0) continue;
+    const waivers = state.ruleWaivers?.[doc.pageId] ?? [];
+    for (const w of waivers) {
+      if (disabledSet.has(w.ruleKey) && isWaiverExpired(w, nowIso)) {
+        expired.push({ pageId: doc.pageId, docTitle: doc.title, waiver: w });
+      }
+    }
+  }
+  return expired;
+}
+
+export function getNextWaiverExpiry(
+  state: Pick<IssueSpecState, 'disabledRules' | 'ruleWaivers'>
+): string | undefined {
+  let earliest: string | undefined;
+  for (const [pageId, waivers] of Object.entries(state.ruleWaivers ?? {})) {
+    const disabledSet = new Set(state.disabledRules?.[pageId] ?? []);
+    for (const w of waivers) {
+      if (!disabledSet.has(w.ruleKey) || !w.expiresAt) continue;
+      const day = w.expiresAt.slice(0, 10);
+      if (!earliest || day < earliest) {
+        earliest = day;
+      }
+    }
+  }
+  return earliest;
+}
+
+export function detectHighRiskKeywords(text: string): string[] {
+  if (!text) return [];
+  const matched: string[] = [];
+  for (const kw of HIGH_RISK_KEYWORDS) {
+    if (matchesWholeTerm(text, kw)) {
+      matched.push(kw);
+    }
+  }
+  return matched;
+}
+
+export function buildSpecGuardEntityProperty(
+  state: IssueSpecState,
+  nowIso = new Date().toISOString()
+): SpecGuardEntityProperty {
+  const conflictCount = state.conflicts.filter((c) => c.severity === 'HIGH').length;
+  const driftCount = state.docs.filter((d) => hasDocDrift(d)).length;
+  const implemented = isTicketImplemented(state);
+  const expiredWaivers = getExpiredWaivers(state, nowIso);
+  const expiredWaiverCount = expiredWaivers.length;
+  const waiverCount = Object.values(state.disabledRules ?? {}).reduce(
+    (sum, keys) => sum + keys.length,
+    0
+  );
+  const agentVerified = state.latestComplianceReport?.overallStatus ?? 'PENDING';
+  const nextWaiverExpiry = getNextWaiverExpiry(state);
+
+  let status: SpecGuardJqlStatus;
+  if (conflictCount > 0) {
+    status = 'CONFLICT';
+  } else if (driftCount > 0 && implemented) {
+    status = 'SHIPPED_DRIFT';
+  } else if (expiredWaiverCount > 0) {
+    status = 'EXPIRED_WAIVER';
+  } else if (driftCount > 0) {
+    status = 'DRIFT';
+  } else if (state.docs.length === 0) {
+    status = 'UNGOVERNED';
+  } else if (agentVerified === 'PASSED') {
+    status = 'VERIFIED';
+  } else {
+    status = 'COMPLIANT';
+  }
+
+  return {
+    status,
+    conflictCount,
+    driftCount,
+    waiverCount,
+    expiredWaiverCount,
+    agentVerified,
+    ...(nextWaiverExpiry ? { nextWaiverExpiry } : {}),
   };
 }

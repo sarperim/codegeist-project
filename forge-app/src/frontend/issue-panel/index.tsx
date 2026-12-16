@@ -319,6 +319,8 @@ const IssuePanelApp: React.FC = () => {
           <AlertBanner
             docs={allDocs}
             conflicts={state.conflicts}
+            disabledRules={state.disabledRules}
+            ruleWaivers={state.ruleWaivers}
             isImplemented={isTicketImplemented(state)}
             issueStatusName={state.issueStatusName}
             latestComplianceReport={state.latestComplianceReport}
@@ -386,10 +388,18 @@ const IssuePanelApp: React.FC = () => {
                 expanded={expandedIds.has(doc.pageId)}
                 busy={busy}
                 onToggleExpand={handleToggleExpand}
-                onToggleRule={(pageId, ruleType, ruleText, enabled, reason) =>
+                onToggleRule={(pageId, ruleType, ruleText, enabled, options) =>
                   void runRpcUpdate(
                     'toggleRule',
-                    { pageId, ruleType, ruleText, enabled, reason },
+                    {
+                      pageId,
+                      ruleType,
+                      ruleText,
+                      enabled,
+                      reason: options?.reason,
+                      expiresInDays: options?.expiresInDays,
+                      createFollowUpTicket: options?.createFollowUpTicket,
+                    },
                     'Failed to toggle rule.'
                   )
                 }
