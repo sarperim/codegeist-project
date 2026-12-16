@@ -3,7 +3,6 @@ import { rovo } from '@forge/bridge';
 import ForgeReconciler, {
   Box,
   Button,
-  CodeBlock,
   Inline,
   Lozenge,
   SectionMessage,
@@ -49,7 +48,6 @@ const IssuePanelApp: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
   const [showCustomForm, setShowCustomForm] = useState(false);
-  const [showMcpPreview, setShowMcpPreview] = useState(false);
   const [showMcpModal, setShowMcpModal] = useState(false);
   const [rovoAvailable, setRovoAvailable] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -132,16 +130,6 @@ const IssuePanelApp: React.FC = () => {
     });
   };
 
-  const handleToggleAll = (): void => {
-    const allDocs = data?.state.docs ?? [];
-    if (allDocs.length === 0) return;
-    if (expandedIds.size >= allDocs.length) {
-      setExpandedIds(new Set());
-    } else {
-      setExpandedIds(new Set(allDocs.map((d) => d.pageId)));
-    }
-  };
-
   if (loading) {
     return (
       <Box padding="space.150">
@@ -156,7 +144,6 @@ const IssuePanelApp: React.FC = () => {
   const state = data?.state;
   const resolvedProject = state?.projectKey ?? projectKey ?? '';
   const allDocs = state?.docs ?? [];
-  const allExpanded = allDocs.length > 0 && expandedIds.size >= allDocs.length;
   const docTitlesById = Object.fromEntries(allDocs.map((d) => [d.pageId, d.title]));
 
   return (
@@ -190,18 +177,6 @@ const IssuePanelApp: React.FC = () => {
           </Inline>
 
           <Inline space="space.050">
-            {allDocs.length > 1 && (
-              <Button appearance="subtle" onClick={handleToggleAll}>
-                {allExpanded ? 'Collapse All' : 'Expand All'}
-              </Button>
-            )}
-            <Button
-              appearance="subtle"
-              isDisabled={busy}
-              onClick={() => setShowCustomForm((prev) => !prev)}
-            >
-              {showCustomForm ? 'Close Rule' : '+ Custom Rule'}
-            </Button>
             <Button
               appearance="subtle"
               isDisabled={busy}
@@ -211,15 +186,16 @@ const IssuePanelApp: React.FC = () => {
             </Button>
             <Button
               appearance="subtle"
-              onClick={() => setShowMcpPreview((prev) => !prev)}
+              isDisabled={busy}
+              onClick={() => setShowCustomForm((prev) => !prev)}
             >
-              {showMcpPreview ? 'Hide MCP' : 'MCP Preview'}
+              {showCustomForm ? 'Close Rule' : '+ Rule'}
             </Button>
             <Button
               appearance="subtle"
               onClick={() => setShowMcpModal(true)}
             >
-              Connect MCP
+              MCP
             </Button>
             {rovoAvailable && (
               <Button
@@ -239,15 +215,6 @@ const IssuePanelApp: React.FC = () => {
             </Button>
           </Inline>
         </Inline>
-
-        {showMcpPreview && data?.agentContextPreview && (
-          <Stack space="space.050">
-            <Text>
-              <Strong>MCP / Agent Context Payload Preview</Strong>
-            </Text>
-            <CodeBlock language="markdown" text={data.agentContextPreview} />
-          </Stack>
-        )}
 
         {showPicker && resolvedProject && (
           <AddSpecPicker
@@ -372,6 +339,7 @@ const IssuePanelApp: React.FC = () => {
         <McpSetupModal
           isOpen={showMcpModal}
           issueKey={issueKey}
+          agentContextPreview={data?.agentContextPreview}
           onClose={() => setShowMcpModal(false)}
         />
       </Stack>

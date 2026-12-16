@@ -157,30 +157,6 @@ const ProjectSettingsApp: React.FC = () => {
     }
   };
 
-  const handleSeedDemoDocs = async (): Promise<void> => {
-    if (!projectKey || !seedSpaceKey) return;
-    setSaving(true);
-    setMessage(null);
-    try {
-      const res = await invokeRpc<SeedDemoDocsResponse>('seedDemoDocs', {
-        projectKey,
-        spaceKey: seedSpaceKey,
-      });
-      setSpacesInput(res.settings.spaces.join(', '));
-      setMessage({
-        type: 'success',
-        text: `Demo specs seeded into space "${res.spaceKey}": ${res.created.length} created, ${res.skipped.length} already existed.`,
-      });
-    } catch (err) {
-      setMessage({
-        type: 'error',
-        text: formatUiError(err, 'Failed to seed demo specs.'),
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleFullDemoSetup = async (): Promise<void> => {
     if (!projectKey || !seedSpaceKey) return;
     setSaving(true);
@@ -203,29 +179,6 @@ const ProjectSettingsApp: React.FC = () => {
       setMessage({
         type: 'error',
         text: formatUiError(err, 'Failed to run 1-click full demo setup.'),
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSeedDemoTickets = async (): Promise<void> => {
-    if (!projectKey) return;
-    setSaving(true);
-    setMessage(null);
-    try {
-      const res = await invokeRpc<SeedDemoTicketsResponse>('seedDemoTickets', {
-        projectKey,
-      });
-      setSeededTickets([...res.created, ...res.skipped]);
-      setMessage({
-        type: 'success',
-        text: `Demo tickets ready in ${res.projectKey}: ${res.created.length} created, ${res.skipped.length} already existed.`,
-      });
-    } catch (err) {
-      setMessage({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to seed demo tickets.',
       });
     } finally {
       setSaving(false);
@@ -353,8 +306,9 @@ const ProjectSettingsApp: React.FC = () => {
         <Stack space="space.075">
           <Heading size="small">Demo &amp; Judge Quick Setup</Heading>
           <Text>
-            Create all 6 sample ADR &amp; BA specification pages (with labels) inside your
-            Confluence space in one click and bind that space to this Jira project.
+            Create all 6 sample Confluence specs and 3 showcase Jira tickets in one click
+            (multi-spec auto-linking, live conflict highlighting, and superseded ADR
+            warning), and bind that space to this Jira project.
           </Text>
           <Inline space="space.100" alignBlock="center">
             <Select
@@ -378,27 +332,7 @@ const ProjectSettingsApp: React.FC = () => {
             >
               1-Click Full Demo Setup (6 Specs + 3 Tickets)
             </Button>
-            <Button
-              appearance="default"
-              isDisabled={saving || !seedSpaceKey}
-              onClick={handleSeedDemoDocs}
-            >
-              Seed 6 Demo Specs Only
-            </Button>
           </Inline>
-          <Text>
-            Then create 3 demo Jira tickets in this project to test multi-spec
-            auto-linking, live conflict highlighting, and superseded ADR warnings:
-          </Text>
-          <Box>
-            <Button
-              appearance="default"
-              isDisabled={saving}
-              onClick={handleSeedDemoTickets}
-            >
-              Seed 3 Demo Jira Tickets
-            </Button>
-          </Box>
           {seededTickets.length > 0 && (
             <Stack space="space.050">
               {seededTickets.map((t) => (
