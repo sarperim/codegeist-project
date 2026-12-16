@@ -1146,7 +1146,7 @@ const DEMO_SCENARIO_TICKETS = [
   }
 ];
 
-export async function seedDemoJiraTickets() {
+export async function seedDemoJiraTickets(contextProjectKey = null) {
   // 0. Ensure OtoPazar decisions exist AND queue Confluence publishing automatically!
   const existingDecisions = await getDecisions();
   if (existingDecisions.length === 0) {
@@ -1158,17 +1158,22 @@ export async function seedDemoJiraTickets() {
     }
   }
 
-  // 1. Find the first available Jira project on this site
+  // 1. Find the OtoPazar project (or active projectPage context) on this site
   const projRes = await api
     .asApp()
-    .requestJira(route`/rest/api/3/project/search?maxResults=5`, {
+    .requestJira(route`/rest/api/3/project/search?maxResults=50`, {
       headers: { Accept: 'application/json' }
     });
   if (!projRes.ok) {
     return { error: `Could not list Jira projects (HTTP ${projRes.status}).` };
   }
   const projData = await projRes.json();
-  const project = (projData.values || [])[0];
+  const values = projData.values || [];
+  const project =
+    (contextProjectKey && values.find((p) => p.key === contextProjectKey)) ||
+    values.find((p) => (p.name || '').toLowerCase().includes('otopazar')) ||
+    values.find((p) => (p.projectTypeKey || '') === 'software') ||
+    values[0];
   if (!project) {
     return { error: 'No Jira project found on this site. Create a Kanban board first.' };
   }

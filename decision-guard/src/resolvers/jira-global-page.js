@@ -85,8 +85,9 @@ resolver.define('importConfluencePage', async ({ payload }) => {
   return importConfluencePage(payload?.pageId, payload?.defaultCategory || 'AUTO');
 });
 
-resolver.define('seedDemoTickets', async () => {
-  return seedDemoJiraTickets();
+resolver.define('seedDemoTickets', async ({ context }) => {
+  const projectKey = context?.extension?.project?.key || null;
+  return seedDemoJiraTickets(projectKey);
 });
 
 resolver.define('syncConfluenceAndJira', async () => {
