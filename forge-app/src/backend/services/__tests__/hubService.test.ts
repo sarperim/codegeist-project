@@ -337,4 +337,97 @@ describe('hubService', () => {
     expect(jqlProp.expiredWaiverCount).toBe(1);
     expect(jqlProp.nextWaiverExpiry).toBe('2026-12-10');
   });
+
+  it('aggregates multiple Spec Drift, Shipped Feature Drift, and Expired Waiver tickets simultaneously', () => {
+    const base = sampleStates();
+    const ruleText = 'Verify X-Signature-256 HMAC';
+    const ruleKey = makeRuleKey('MUST', ruleText);
+
+    // Ticket A & B: 2 Shipped Feature Drift tickets
+    const shipped1: IssueSpecState = {
+      ...base[1],
+      issueKey: 'PROJ-20',
+      issueStatusName: 'Done',
+      issueStatusCategory: 'done',
+      docs: [{ ...base[1].docs[0], pageVersion: 1, latestPageVersion: 2 }],
+    };
+    const shipped2: IssueSpecState = {
+      ...base[1],
+      issueKey: 'PROJ-21',
+      issueStatusName: 'Done',
+      issueStatusCategory: 'done',
+      docs: [{ ...base[1].docs[0], pageVersion: 1, latestPageVersion: 3 }],
+    };
+
+    // Ticket C & D: 2 Open Spec Drift tickets
+    const specDrift1: IssueSpecState = {
+      ...base[1],
+      issueKey: 'PROJ-22',
+      latestComplianceReport: undefined,
+      issueStatusCategory: 'indeterminate',
+      docs: [{ ...base[1].docs[0], pageVersion: 1, latestPageVersion: 2 }],
+    };
+    const specDrift2: IssueSpecState = {
+      ...base[1],
+      issueKey: 'PROJ-23',
+      latestComplianceReport: undefined,
+      issueStatusCategory: 'new',
+      docs: [{ ...base[1].docs[0], pageVersion: 1, latestPageVersion: 2 }],
+    };
+
+    // Ticket E & F: 2 Expired Waiver tickets on the same rule (Hotspot)
+    const exp1: IssueSpecState = {
+      ...base[1],
+      issueKey: 'PROJ-24',
+      latestComplianceReport: undefined,
+      disabledRules: { '101': [ruleKey] },
+      ruleWaivers: {
+        '101': [
+          {
+            ruleKey,
+            ruleType: 'MUST',
+            ruleText,
+            reason: 'Legacy handler 1',
+            waivedByAccountId: 'u1',
+            waivedAt: '2026-12-01T00:00:00.000Z',
+            expiresAt: '2026-12-10',
+          },
+        ],
+      },
+    };
+    const exp2: IssueSpecState = {
+      ...base[1],
+      issueKey: 'PROJ-25',
+      latestComplianceReport: undefined,
+      disabledRules: { '101': [ruleKey] },
+      ruleWaivers: {
+        '101': [
+          {
+            ruleKey,
+            ruleType: 'MUST',
+            ruleText,
+            reason: 'Legacy handler 2',
+            waivedByAccountId: 'u2',
+            waivedAt: '2026-12-02T00:00:00.000Z',
+            expiresAt: '2026-12-12',
+          },
+        ],
+      },
+    };
+
+    const overview = buildHubOverview(
+      [shipped1, shipped2, specDrift1, specDrift2, exp1, exp2],
+      undefined,
+      { nowIso: '2026-12-17T00:00:00.000Z' }
+    );
+
+    expect(overview.totals.shippedDriftTickets).toBe(2);
+    expect(overview.totals.expiredWaivers).toBe(2);
+    expect(overview.shippedDriftQueue).toHaveLength(2);
+    expect(overview.expiredWaiverQueue).toHaveLength(2);
+    expect(overview.waiverHotspots).toHaveLength(1);
+    expect(overview.waiverHotspots[0].waiverCount).toBe(2);
+    expect(overview.waiverHotspots[0].expiredCount).toBe(2);
+    expect(overview.tickets.filter((t) => t.driftCount > 0)).toHaveLength(4);
+  });
 });

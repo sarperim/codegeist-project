@@ -79,7 +79,7 @@ SpecGuard solves this without leaving Atlassian:
 - **Zero-Config Defaults & Discovery Controls:** Auto-discovered Confluence space selector, configurable spaces/labels/`minConfidence`, and auto-sync / managed-comment fallback toggles.
 - **4 Team Terminology Presets:** 1-click label presets for *All Engineering & Product*, *Software Engineering*, *Product & BA*, and *Security & Compliance*.
 - **1-Click `Agent Context` Field Creation:** Provisions and binds a Jira Paragraph custom field (`POST /rest/api/3/field`).
-- **1-Click Full Demo Setup (6 Specs + 9 Tickets):** Seeds 6 Confluence specs (including real `v2` updates on `BA-004` & `ADR-005`) and 9 showcase Jira tickets (multi-spec auto-link, live HIGH conflict, superseded ADR, RFC 7807, GraphQL, HMAC webhooks, PII audit, live Spec Drift, and live Shipped Feature Drift on a `Done` + verified ticket).
+- **1-Click Full Demo Setup (6 Specs + 13 Tickets):** Seeds 6 Confluence specs (including real `v2` updates on `BA-004` & `ADR-005`) and 13 showcase Jira tickets (multi-spec auto-link, live HIGH conflict, superseded ADR, RFC 7807, GraphQL, HMAC webhooks, PII audit, 2 live Spec Drift tickets, 2 live Shipped Feature Drift tickets on `Done` + verified tickets, and 2 Expired Waiver tickets triggering a Most-Waived Rule Hotspot).
 
 ### 8. Security, Platform Hygiene & Demo Harness
 - **100% Runs on Atlassian (`nodejs22.x`):** Zero `@forge/llm`, zero external API keys, and zero `permissions.external.fetch` egress—enforced by [check-policy.mjs](./scripts/check-policy.mjs).

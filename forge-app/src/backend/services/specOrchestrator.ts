@@ -856,6 +856,44 @@ export async function applyDemoTicketPreset(
     useUserContext: false,
   });
 
+  if (preset.kind === 'EXPIRED_WAIVER') {
+    const targetDoc = state.docs.find((d) =>
+      d.title.startsWith(preset.targetSpecPrefix)
+    );
+    const ruleText = targetDoc?.mustRules[0];
+    if (targetDoc && ruleText) {
+      const ruleKey = makeRuleKey('MUST', ruleText);
+      const expiresAt = addDaysIsoDate(-(preset.expiredDaysAgo ?? 7));
+      const waivedAt = `${addDaysIsoDate(-21)}T10:00:00.000Z`;
+      let nextState: IssueSpecState = {
+        ...state,
+        disabledRules: {
+          ...(state.disabledRules ?? {}),
+          [targetDoc.pageId]: [ruleKey],
+        },
+        ruleWaivers: {
+          ...(state.ruleWaivers ?? {}),
+          [targetDoc.pageId]: [
+            {
+              ruleKey,
+              ruleType: 'MUST',
+              ruleText,
+              reason:
+                preset.waiverReason ?? 'Temporary legacy migration exemption.',
+              waivedByAccountId: 'demo-architect',
+              waivedByName: 'SpecGuard Demo',
+              waivedAt,
+              expiresAt,
+            },
+          ],
+        },
+      };
+      nextState = await syncIssueToJira(nextState, settings);
+      return saveIssueState(issueKey, nextState);
+    }
+    return state;
+  }
+
   const seedPage = DEMO_SEED_PAGES.find((p) =>
     p.title.startsWith(preset.targetSpecPrefix)
   );
@@ -903,39 +941,66 @@ export async function applyDemoTicketPreset(
     };
   });
 
+  const isAdr005Shipped = preset.targetSpecPrefix.startsWith('ADR-005');
   const latestComplianceReport: ComplianceReport | undefined =
     preset.kind === 'SHIPPED_DRIFT'
-      ? {
-          agentName: 'Claude Code',
-          submittedAt: new Date(Date.now() - 3600_000).toISOString(),
-          summary:
-            'Verified BA-004 v1 grace period & non-PII audit trail and ADR-002 Drizzle ORM repositories.',
-          overallStatus: 'PASSED',
-          passCount: 3,
-          failCount: 0,
-          waivedCount: 0,
-          verifiedSpecVersions,
-          checks: [
-            {
-              ruleText:
-                'Write an audit_events record containing actorId, action "SUBSCRIPTION_CANCELLED", subscriptionId, and correlationId for every cancellation event.',
-              status: 'PASS',
-              evidence: 'src/db/repositories/auditRepo.ts',
-            },
-            {
-              ruleText:
-                'Set status = "PENDING_CANCELLATION" and populate gracePeriodEndsAt rather than immediately deleting or hard-revoking access before period end.',
-              status: 'PASS',
-              evidence: 'src/db/repositories/subscriptionRepo.ts',
-            },
-            {
-              ruleText:
-                'Route all PostgreSQL reads and writes through Drizzle ORM repository modules under src/db/repositories/.',
-              status: 'PASS',
-              evidence: 'src/server.ts',
-            },
-          ],
-        }
+      ? isAdr005Shipped
+        ? {
+            agentName: 'Cursor',
+            submittedAt: new Date(Date.now() - 3600_000).toISOString(),
+            summary:
+              'Verified ADR-005 v1 RFC 7807 application/problem+json error responses.',
+            overallStatus: 'PASSED',
+            passCount: 2,
+            failCount: 0,
+            waivedCount: 0,
+            verifiedSpecVersions,
+            checks: [
+              {
+                ruleText:
+                  'Return application/problem+json responses following RFC 7807 (type, title, status, detail, instance) for all 4xx and 5xx HTTP errors.',
+                status: 'PASS',
+                evidence: 'src/middleware/errorHandler.ts',
+              },
+              {
+                ruleText:
+                  'Leak stack traces, database error messages, or internal secrets in HTTP error responses.',
+                status: 'PASS',
+                evidence: 'src/server.ts',
+              },
+            ],
+          }
+        : {
+            agentName: 'Claude Code',
+            submittedAt: new Date(Date.now() - 3600_000).toISOString(),
+            summary:
+              'Verified BA-004 v1 grace period & non-PII audit trail and ADR-002 Drizzle ORM repositories.',
+            overallStatus: 'PASSED',
+            passCount: 3,
+            failCount: 0,
+            waivedCount: 0,
+            verifiedSpecVersions,
+            checks: [
+              {
+                ruleText:
+                  'Write an audit_events record containing actorId, action "SUBSCRIPTION_CANCELLED", subscriptionId, and correlationId for every cancellation event.',
+                status: 'PASS',
+                evidence: 'src/db/repositories/auditRepo.ts',
+              },
+              {
+                ruleText:
+                  'Set status = "PENDING_CANCELLATION" and populate gracePeriodEndsAt rather than immediately deleting or hard-revoking access before period end.',
+                status: 'PASS',
+                evidence: 'src/db/repositories/subscriptionRepo.ts',
+              },
+              {
+                ruleText:
+                  'Route all PostgreSQL reads and writes through Drizzle ORM repository modules under src/db/repositories/.',
+                status: 'PASS',
+                evidence: 'src/server.ts',
+              },
+            ],
+          }
       : state.latestComplianceReport;
 
   let nextState: IssueSpecState = {

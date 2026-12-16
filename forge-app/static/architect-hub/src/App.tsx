@@ -833,20 +833,42 @@ export default function App() {
                       </button>
                     </div>
                     {outdatedSpecs.map((s) => (
-                      <div key={s.pageId} style={{ fontSize: 12.5 }}>
-                        <span className="sg-lozenge sg-loz-warning">
-                          {s.lifecycleStatus}
-                        </span>{' '}
-                        <button
-                          type="button"
-                          className="sg-link"
-                          onClick={() => handleOpenExternal(s.url)}
-                        >
-                          {s.title}
-                        </button>{' '}
-                        <span className="sg-subtitle">
-                          ({s.affectedTicketKeys.join(', ')})
-                        </span>
+                      <div
+                        key={s.pageId}
+                        style={{
+                          fontSize: 12.5,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div>
+                          <span className="sg-lozenge sg-loz-warning">
+                            {s.lifecycleStatus}
+                          </span>{' '}
+                          <button
+                            type="button"
+                            className="sg-link"
+                            onClick={() => handleOpenExternal(s.url)}
+                          >
+                            {s.title}
+                          </button>{' '}
+                          <span className="sg-subtitle">
+                            ({s.affectedTicketKeys.join(', ')})
+                          </span>
+                        </div>
+                        {s.lifecycleStatus === 'SUPERSEDED' && s.supersededByRef && (
+                          <button
+                            type="button"
+                            className="sg-btn"
+                            disabled={busy}
+                            onClick={() => void handleMigrateSuperseded(s.pageId)}
+                          >
+                            {`Migrate → ${s.supersededByRef}`}
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>

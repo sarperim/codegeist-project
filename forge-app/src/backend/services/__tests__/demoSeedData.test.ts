@@ -161,4 +161,37 @@ describe('DEMO_SEED_TICKETS end-to-end scoring & conflict scenarios', () => {
       true
     );
   });
+
+  it('Ticket 10 (Spec Drift #2) links BA-004 with zero HIGH conflicts', () => {
+    const scored = scoreCandidates(toIssue(9), candidates, 45);
+    expect(scored.some((d) => d.title.startsWith('BA-004:'))).toBe(true);
+    expect(detectConflicts(scored).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+    expect(DEMO_SEED_TICKETS[9].demoPreset).toEqual({
+      kind: 'SPEC_DRIFT',
+      targetSpecPrefix: 'BA-004:',
+    });
+  });
+
+  it('Ticket 11 (Shipped Feature Drift #2) links ADR-005 with zero HIGH conflicts', () => {
+    const scored = scoreCandidates(toIssue(10), candidates, 45);
+    expect(scored.some((d) => d.title.startsWith('ADR-005:'))).toBe(true);
+    expect(detectConflicts(scored).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+    expect(DEMO_SEED_TICKETS[10].demoPreset).toEqual({
+      kind: 'SHIPPED_DRIFT',
+      targetSpecPrefix: 'ADR-005:',
+    });
+  });
+
+  it('Tickets 12 & 13 (Expired Waivers & Hotspot) link ADR-002 with zero HIGH conflicts', () => {
+    const scored12 = scoreCandidates(toIssue(11), candidates, 45);
+    const scored13 = scoreCandidates(toIssue(12), candidates, 45);
+    expect(scored12.some((d) => d.title.startsWith('ADR-002:'))).toBe(true);
+    expect(scored13.some((d) => d.title.startsWith('ADR-002:'))).toBe(true);
+    expect(detectConflicts(scored12).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+    expect(detectConflicts(scored13).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+    expect(DEMO_SEED_TICKETS[11].demoPreset?.kind).toBe('EXPIRED_WAIVER');
+    expect(DEMO_SEED_TICKETS[12].demoPreset?.kind).toBe('EXPIRED_WAIVER');
+    expect(DEMO_SEED_TICKETS[11].demoPreset?.targetSpecPrefix).toBe('ADR-002:');
+    expect(DEMO_SEED_TICKETS[12].demoPreset?.targetSpecPrefix).toBe('ADR-002:');
+  });
 });

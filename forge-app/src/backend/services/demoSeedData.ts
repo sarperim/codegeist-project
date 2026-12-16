@@ -12,8 +12,10 @@ export interface DemoSeedTicket {
   descriptionMarkdown: string;
   scenario: string;
   demoPreset?: {
-    kind: 'SPEC_DRIFT' | 'SHIPPED_DRIFT';
+    kind: 'SPEC_DRIFT' | 'SHIPPED_DRIFT' | 'EXPIRED_WAIVER';
     targetSpecPrefix: string;
+    expiredDaysAgo?: number;
+    waiverReason?: string;
   };
 }
 
@@ -228,5 +230,58 @@ export const DEMO_SEED_TICKETS: DemoSeedTicket[] = [
 
 - Records \`audit_events\` (\`actorId\`, \`SUBSCRIPTION_CANCELLED\`, \`subscriptionId\`, \`correlationId\`) without storing raw PII.
 - Sets \`status = "PENDING_CANCELLATION"\` and populates \`gracePeriodEndsAt\` without hard-deleting subscription records.`,
+  },
+  {
+    summary: 'Implement subscription cancellation grace period notification flow',
+    labels: ['subscriptions', 'grace-period', 'audit', 'spec-drift'],
+    scenario: 'Live Spec Drift #2 (BA-004 v1 → v2 email requirement added)',
+    demoPreset: {
+      kind: 'SPEC_DRIFT',
+      targetSpecPrefix: 'BA-004:',
+    },
+    descriptionMarkdown: `Implement subscription cancellation grace period handling and immutable \`audit_events\` persistence (\`actorId\`, \`SUBSCRIPTION_CANCELLED\`, \`subscriptionId\`, \`correlationId\`).
+
+- Set \`status = "PENDING_CANCELLATION"\` and populate \`gracePeriodEndsAt\` without hard-deleting subscriptions.
+- Ensure no raw PII (customer email, IP address, auth tokens, card PAN) is logged.`,
+  },
+  {
+    summary: 'Ship centralized error middleware with RFC 7807 Problem Details',
+    labels: ['errors', 'rfc7807', 'problem-details', 'shipped-drift'],
+    scenario: 'Live Shipped Feature Drift #2 (Done + Verified vs ADR-005 v1 → v2)',
+    demoPreset: {
+      kind: 'SHIPPED_DRIFT',
+      targetSpecPrefix: 'ADR-005:',
+    },
+    descriptionMarkdown: `Shipped centralized error middleware returning \`application/problem+json\` RFC 7807 Problem Details (\`type\`, \`title\`, \`status\`, \`detail\`, \`instance\`) for all 4xx and 5xx errors.
+
+- Ensures clients and monitoring pipelines receive uniform machine-readable error envelopes without leaking stack traces or internal secrets.`,
+  },
+  {
+    summary: 'Support legacy PostgreSQL analytics report query during Drizzle migration',
+    labels: ['database', 'drizzle', 'reporting', 'expired-waiver'],
+    scenario: 'Expired Rule Waiver #1 & Hotspot (ADR-002 expired 10d ago)',
+    demoPreset: {
+      kind: 'EXPIRED_WAIVER',
+      targetSpecPrefix: 'ADR-002:',
+      expiredDaysAgo: 10,
+      waiverReason: 'Temporary exception for legacy quarterly analytics report SQL.',
+    },
+    descriptionMarkdown: `Maintain legacy quarterly analytics report PostgreSQL query while migrating subscription and audit table operations to typed Drizzle ORM repository modules under \`src/db/repositories/\`.
+
+- Uses parameterized query builders for all new analytics report queries.`,
+  },
+  {
+    summary: 'Support legacy PostgreSQL invoice export query during Drizzle migration',
+    labels: ['database', 'drizzle', 'invoices', 'expired-waiver'],
+    scenario: 'Expired Rule Waiver #2 & Hotspot (ADR-002 expired 4d ago)',
+    demoPreset: {
+      kind: 'EXPIRED_WAIVER',
+      targetSpecPrefix: 'ADR-002:',
+      expiredDaysAgo: 4,
+      waiverReason: 'Temporary exception until finance export migrates to Drizzle.',
+    },
+    descriptionMarkdown: `Maintain legacy PostgreSQL invoice export query while migrating subscription and audit table operations to Drizzle ORM repositories under \`src/db/repositories/\`.
+
+- Uses parameterized Drizzle query builders for new invoice export queries.`,
   },
 ];

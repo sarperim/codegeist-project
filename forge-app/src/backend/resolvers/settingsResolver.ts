@@ -1,5 +1,5 @@
 import Resolver from '@forge/resolver';
-import { hasDocDrift } from '../../shared/rules';
+import { getExpiredWaivers, hasDocDrift } from '../../shared/rules';
 import type {
   CreateFieldResponse,
   ProjectSettings,
@@ -103,8 +103,8 @@ resolver.define('seedDemoTickets', async (req): Promise<SeedDemoTicketsResponse>
     DEMO_SEED_TICKETS.map((t) => [t.summary.trim().toLowerCase(), t.demoPreset])
   );
 
-  await Promise.allSettled([
-    ...created.map(async (ticket) => {
+  const tasks: Array<() => Promise<void>> = [
+    ...created.map((ticket) => async () => {
       try {
         const preset = presetBySummary.get(ticket.summary.trim().toLowerCase());
         if (preset) {
@@ -119,11 +119,17 @@ resolver.define('seedDemoTickets', async (req): Promise<SeedDemoTicketsResponse>
         console.warn(`Initial scan for demo ticket ${ticket.key} failed:`, err);
       }
     }),
-    ...skipped.map(async (ticket) => {
+    ...skipped.map((ticket) => async () => {
       try {
         const existingState = await getIssueState(ticket.key);
         const preset = presetBySummary.get(ticket.summary.trim().toLowerCase());
-        if (preset && (!existingState || !existingState.docs.some(hasDocDrift))) {
+        const needsPreset =
+          preset &&
+          (preset.kind === 'EXPIRED_WAIVER'
+            ? !existingState || getExpiredWaivers(existingState).length === 0
+            : !existingState || !existingState.docs.some(hasDocDrift));
+
+        if (needsPreset && preset) {
           await applyDemoTicketPreset(ticket.key, normalizedProjectKey, preset);
         } else if (!existingState) {
           await scanIssue(ticket.key, normalizedProjectKey, {
@@ -135,7 +141,11 @@ resolver.define('seedDemoTickets', async (req): Promise<SeedDemoTicketsResponse>
         console.warn(`Backfill scan for skipped demo ticket ${ticket.key} failed:`, err);
       }
     }),
-  ]);
+  ];
+
+  for (let i = 0; i < tasks.length; i += 5) {
+    await Promise.allSettled(tasks.slice(i, i + 5).map((fn) => fn()));
+  }
 
   return {
     projectKey: normalizedProjectKey,
