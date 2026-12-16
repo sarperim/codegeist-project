@@ -189,3 +189,15 @@ export interface SeedDemoDocsResponse {
   skipped: string[];
   settings: ProjectSettings;
 }
+
+export interface SeedDemoTicketResult {
+  key: string;
+  summary: string;
+  scenario: string;
+}
+
+export interface SeedDemoTicketsResponse {
+  projectKey: string;
+  created: SeedDemoTicketResult[];
+  skipped: SeedDemoTicketResult[];
+}

@@ -7,6 +7,7 @@ import ForgeReconciler, {
   Heading,
   Inline,
   Label,
+  Link,
   SectionMessage,
   Select,
   Spinner,
@@ -20,12 +21,15 @@ import type {
   CreateFieldResponse,
   ProjectSettings,
   SeedDemoDocsResponse,
+  SeedDemoTicketResult,
+  SeedDemoTicketsResponse,
   SettingsPageDataResponse,
 } from '../../shared/types';
 
 const ProjectSettingsApp: React.FC = () => {
   const context = useProductContext();
   const projectKey = (context?.extension?.project as { key?: string } | undefined)?.key;
+  const siteUrl = (context as { siteUrl?: string } | undefined)?.siteUrl;
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -36,6 +40,7 @@ const ProjectSettingsApp: React.FC = () => {
   const [commentFallback, setCommentFallback] = useState(true);
   const [agentContextFieldId, setAgentContextFieldId] = useState<string>('');
   const [seedSpaceKey, setSeedSpaceKey] = useState<string>('');
+  const [seededTickets, setSeededTickets] = useState<SeedDemoTicketResult[]>([]);
   const [availableSpaces, setAvailableSpaces] = useState<Array<{ key: string; name: string }>>([]);
   const [textFields, setTextFields] = useState<Array<{ id: string; name: string }>>([]);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -168,6 +173,29 @@ const ProjectSettingsApp: React.FC = () => {
       setMessage({
         type: 'error',
         text: err instanceof Error ? err.message : 'Failed to seed demo specs.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSeedDemoTickets = async (): Promise<void> => {
+    if (!projectKey) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const res = await invokeRpc<SeedDemoTicketsResponse>('seedDemoTickets', {
+        projectKey,
+      });
+      setSeededTickets([...res.created, ...res.skipped]);
+      setMessage({
+        type: 'success',
+        text: `Demo tickets ready in ${res.projectKey}: ${res.created.length} created, ${res.skipped.length} already existed.`,
+      });
+    } catch (err) {
+      setMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to seed demo tickets.',
       });
     } finally {
       setSaving(false);
@@ -310,6 +338,37 @@ const ProjectSettingsApp: React.FC = () => {
               Seed 6 Demo ADR/BA Specs into Confluence
             </Button>
           </Inline>
+          <Text>
+            Then create 3 demo Jira tickets in this project to test multi-spec
+            auto-linking, live conflict highlighting, and superseded ADR warnings:
+          </Text>
+          <Box>
+            <Button
+              appearance="default"
+              isDisabled={saving}
+              onClick={handleSeedDemoTickets}
+            >
+              Seed 3 Demo Jira Tickets
+            </Button>
+          </Box>
+          {seededTickets.length > 0 && (
+            <Stack space="space.050">
+              {seededTickets.map((t) => (
+                <Inline key={t.key} space="space.050" alignBlock="center">
+                  {siteUrl ? (
+                    <Link href={`${siteUrl}/browse/${t.key}`} openNewTab>
+                      {t.key}
+                    </Link>
+                  ) : (
+                    <Text>
+                      <Strong>{t.key}</Strong>
+                    </Text>
+                  )}
+                  <Text>{`— ${t.summary} (${t.scenario})`}</Text>
+                </Inline>
+              ))}
+            </Stack>
+          )}
         </Stack>
       </Stack>
     </Box>

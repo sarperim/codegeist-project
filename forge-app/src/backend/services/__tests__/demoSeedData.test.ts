@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import type { ConfluenceCandidate, JiraIssueData } from '../../../shared/types';
+import { detectConflicts } from '../conflictService';
+import { DEMO_SEED_PAGES, DEMO_SEED_TICKETS } from '../demoSeedData';
+import { scoreCandidates } from '../scoringService';
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<\/(p|li|h[1-6]|div|tr)>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s+/g, '\n')
+    .trim();
+}
+
+function buildCandidates(): ConfluenceCandidate[] {
+  return DEMO_SEED_PAGES.map((page, idx) => ({
+    pageId: String(1000 + idx),
+    title: page.title,
+    spaceKey: 'ENG',
+    url: `https://example.atlassian.net/wiki/spaces/ENG/pages/${1000 + idx}`,
+    labels: page.labels,
+    plainText: stripHtml(page.storageHtml),
+    pageVersion: 1,
+  }));
+}
+
+function toIssue(index: number): JiraIssueData {
+  const ticket = DEMO_SEED_TICKETS[index];
+  return {
+    issueKey: `PROJ-${index + 1}`,
+    projectKey: 'PROJ',
+    summary: ticket.summary,
+    descriptionText: ticket.descriptionMarkdown,
+    labels: ticket.labels,
+    components: [],
+  };
+}
+
+describe('DEMO_SEED_TICKETS end-to-end scoring & conflict scenarios', () => {
+  const candidates = buildCandidates();
+
+  it('Ticket 1 links BA-004, ADR-003, and ADR-002 with zero HIGH conflicts', () => {
+    const scored = scoreCandidates(toIssue(0), candidates, 45);
+    const titles = scored.map((d) => d.title);
+
+    expect(titles.some((t) => t.startsWith('BA-004:'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('ADR-003:'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('ADR-002:'))).toBe(true);
+
+    const conflicts = detectConflicts(scored);
+    expect(conflicts.filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+  });
+
+  it('Ticket 2 links ADR-003 and ADR-006 and triggers a HIGH heuristic conflict with rule keys', () => {
+    const scored = scoreCandidates(toIssue(1), candidates, 45);
+    const adr003 = scored.find((d) => d.title.startsWith('ADR-003:'));
+    const adr006 = scored.find((d) => d.title.startsWith('ADR-006:'));
+
+    expect(adr003).toBeDefined();
+    expect(adr006).toBeDefined();
+
+    const conflicts = detectConflicts(scored);
+    const high = conflicts.filter((c) => c.severity === 'HIGH' && c.detectedBy === 'HEURISTIC');
+    expect(high.length).toBeGreaterThanOrEqual(1);
+    expect(high[0].conflictingRuleKeys?.[adr003!.pageId]?.length).toBeGreaterThan(0);
+    expect(high[0].conflictingRuleKeys?.[adr006!.pageId]?.length).toBeGreaterThan(0);
+  });
+
+  it('Ticket 3 links superseded ADR-001 and active ADR-002 and triggers a MEDIUM lifecycle warning', () => {
+    const scored = scoreCandidates(toIssue(2), candidates, 45);
+    const adr001 = scored.find((d) => d.title.startsWith('ADR-001:'));
+    const adr002 = scored.find((d) => d.title.startsWith('ADR-002:'));
+
+    expect(adr001).toBeDefined();
+    expect(adr001?.lifecycleStatus).toBe('SUPERSEDED');
+    expect(adr002).toBeDefined();
+
+    const conflicts = detectConflicts(scored);
+    const lifecycleAlert = conflicts.find(
+      (c) => c.severity === 'MEDIUM' && c.pageIds.includes(adr001!.pageId)
+    );
+    expect(lifecycleAlert).toBeDefined();
+    expect(lifecycleAlert?.recommendation).toContain('ADR-002');
+  });
+});

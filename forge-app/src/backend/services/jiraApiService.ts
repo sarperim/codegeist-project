@@ -1,7 +1,12 @@
 import api, { route } from '@forge/api';
 import { MANAGED_MARKER, REMOTELINK_PREFIX } from '../../shared/constants';
 import { markdownToAdf } from '../../shared/formatting';
-import type { JiraIssueData, MatchedDocResult } from '../../shared/types';
+import type {
+  JiraIssueData,
+  MatchedDocResult,
+  SeedDemoTicketResult,
+} from '../../shared/types';
+import { DEMO_SEED_TICKETS } from './demoSeedData';
 
 interface AdfNodeLike {
   type?: string;
@@ -292,4 +297,110 @@ export async function createAgentContextField(): Promise<{ id: string; name: str
 
   const created = (await res.json()) as { id: string; name: string };
   return { id: created.id, name: created.name };
+}
+
+async function resolveDefaultIssueTypeId(
+  projectKey: string
+): Promise<{ id?: string; name?: string }> {
+  try {
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/project/${projectKey}`
+    );
+    if (!res.ok) {
+      return { name: 'Task' };
+    }
+    const project = (await res.json()) as {
+      issueTypes?: Array<{ id?: string; name?: string; subtask?: boolean }>;
+    };
+    const nonSubtasks = (project.issueTypes ?? []).filter((t) => !t.subtask && t.id);
+    const chosen =
+      nonSubtasks.find((t) => /^task$/i.test(t.name ?? '')) ??
+      nonSubtasks.find((t) => /task|story|issue/i.test(t.name ?? '')) ??
+      nonSubtasks[0];
+    return chosen?.id ? { id: chosen.id } : { name: 'Task' };
+  } catch {
+    return { name: 'Task' };
+  }
+}
+
+async function listProjectIssueSummaries(
+  projectKey: string
+): Promise<Array<{ key: string; summary: string }>> {
+  try {
+    const jql = `project = "${projectKey}" ORDER BY created DESC`;
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/search/jql?jql=${jql}&fields=summary&maxResults=50`
+    );
+    if (!res.ok) {
+      return [];
+    }
+    const data = (await res.json()) as {
+      issues?: Array<{ key?: string; fields?: { summary?: string } }>;
+    };
+    return (data.issues ?? [])
+      .filter((i): i is { key: string; fields?: { summary?: string } } => Boolean(i.key))
+      .map((i) => ({ key: i.key, summary: i.fields?.summary ?? '' }));
+  } catch {
+    return [];
+  }
+}
+
+export async function seedDemoJiraTickets(projectKey: string): Promise<{
+  created: SeedDemoTicketResult[];
+  skipped: SeedDemoTicketResult[];
+}> {
+  const normalizedProject = projectKey.trim().toUpperCase();
+  const [existing, issueTypeField] = await Promise.all([
+    listProjectIssueSummaries(normalizedProject),
+    resolveDefaultIssueTypeId(normalizedProject),
+  ]);
+
+  const existingBySummary = new Map(
+    existing.map((i) => [i.summary.trim().toLowerCase(), i.key])
+  );
+
+  const created: SeedDemoTicketResult[] = [];
+  const skipped: SeedDemoTicketResult[] = [];
+
+  for (const ticket of DEMO_SEED_TICKETS) {
+    const existingKey = existingBySummary.get(ticket.summary.trim().toLowerCase());
+    if (existingKey) {
+      skipped.push({
+        key: existingKey,
+        summary: ticket.summary,
+        scenario: ticket.scenario,
+      });
+      continue;
+    }
+
+    const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          project: { key: normalizedProject },
+          issuetype: issueTypeField,
+          summary: ticket.summary,
+          description: markdownToAdf(ticket.descriptionMarkdown),
+          labels: ticket.labels,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(
+        `Failed to create demo ticket "${ticket.summary}" (${res.status}): ${err.slice(0, 300)}`
+      );
+    }
+
+    const createdData = (await res.json()) as { key: string };
+    created.push({
+      key: createdData.key,
+      summary: ticket.summary,
+      scenario: ticket.scenario,
+    });
+  }
+
+  return { created, skipped };
 }
