@@ -768,11 +768,15 @@ export async function listRecentOpenProjectIssues(
   try {
     const jql = normalizedProject
       ? `project = "${normalizedProject}" AND statusCategory != Done ORDER BY updated DESC`
-      : 'statusCategory != Done ORDER BY updated DESC';
+      : 'statusCategory != Done AND updated >= -365d ORDER BY updated DESC';
     const res = await api.asApp().requestJira(
       route`/rest/api/3/search/jql?jql=${jql}&fields=summary,description,status,project&maxResults=${maxResults}`
     );
     if (!res.ok) {
+      const errText = await res.text();
+      console.warn(
+        `listRecentOpenProjectIssues failed (${res.status}): ${errText.slice(0, 200)}`
+      );
       return [];
     }
     const data = (await res.json()) as {
@@ -815,11 +819,15 @@ export async function listRecentJiraIssueKeys(
   try {
     const jql = normalizedProject
       ? `project = "${normalizedProject}" ORDER BY updated DESC`
-      : 'ORDER BY updated DESC';
+      : 'updated >= -365d ORDER BY updated DESC';
     const res = await api.asApp().requestJira(
       route`/rest/api/3/search/jql?jql=${jql}&fields=project&maxResults=${maxResults}`
     );
     if (!res.ok) {
+      const errText = await res.text();
+      console.warn(
+        `listRecentJiraIssueKeys failed (${res.status}): ${errText.slice(0, 200)}`
+      );
       return [];
     }
     const data = (await res.json()) as {

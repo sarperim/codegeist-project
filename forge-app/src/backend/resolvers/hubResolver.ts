@@ -120,8 +120,7 @@ async function buildEnrichedHubOverview(
 ): Promise<HubOverviewResponse> {
   const states = await listAllIssueStates(100);
   const allIssueKeys = states.map((s) => s.issueKey);
-  const targetRiskProject =
-    projectKey?.trim().toUpperCase() || states[0]?.projectKey?.toUpperCase();
+  const targetRiskProject = projectKey?.trim().toUpperCase() || undefined;
 
   const [enriched, issueMetadata, catalogCandidates, recentProjectIssues] =
     await Promise.all([

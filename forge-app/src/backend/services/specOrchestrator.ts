@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { SPECGUARD_ISSUE_PROPERTY_KEY } from '../../shared/constants';
 import {
   addDaysIsoDate,
+  buildSpecGuardEntityProperty,
   computeSpecDriftDiff,
   hasDocDrift,
   makeRuleKey,
@@ -31,6 +33,7 @@ import {
   createTechDebtFollowUpTicket,
   getIssue,
   getIssueMetadataByKeys,
+  setIssueEntityProperty,
   transitionIssueToDone,
 } from './jiraApiService';
 import { syncIssueToJira } from './jiraSyncService';
@@ -46,6 +49,31 @@ import {
   extractRules,
   scoreCandidates,
 } from './scoringService';
+
+function prunePageRuleState(
+  disabledRules: Record<string, string[]> | undefined,
+  ruleWaivers: Record<string, RuleWaiverRecord[]> | undefined,
+  pageIdsToRemove: Set<string>
+): {
+  disabledRules?: Record<string, string[]>;
+  ruleWaivers?: Record<string, RuleWaiverRecord[]>;
+} {
+  let nextDisabled: Record<string, string[]> | undefined;
+  if (disabledRules) {
+    const copy = { ...disabledRules };
+    for (const id of pageIdsToRemove) delete copy[id];
+    if (Object.keys(copy).length > 0) nextDisabled = copy;
+  }
+
+  let nextWaivers: Record<string, RuleWaiverRecord[]> | undefined;
+  if (ruleWaivers) {
+    const copy = { ...ruleWaivers };
+    for (const id of pageIdsToRemove) delete copy[id];
+    if (Object.keys(copy).length > 0) nextWaivers = copy;
+  }
+
+  return { disabledRules: nextDisabled, ruleWaivers: nextWaivers };
+}
 
 export async function scanIssue(
   issueKey: string,
@@ -73,6 +101,11 @@ export async function scanIssue(
         issueStatusName: issue.statusName,
         issueStatusCategory: issue.statusCategory,
       });
+      await setIssueEntityProperty(
+        updated.issueKey,
+        SPECGUARD_ISSUE_PROPERTY_KEY,
+        buildSpecGuardEntityProperty(updated)
+      );
       return { state: updated, settings, skipped: true };
     }
     return { state: existing, settings, skipped: true };
@@ -141,19 +174,17 @@ export async function removeIssueDoc(
   );
   const pinnedPageIds = (existing?.pinnedPageIds ?? []).filter((id) => id !== pageId);
   const docs = (existing?.docs ?? []).filter((d) => d.pageId !== pageId);
+  const pruned = prunePageRuleState(
+    existing?.disabledRules,
+    existing?.ruleWaivers,
+    new Set([pageId])
+  );
   const conflicts = detectConflicts(
     docs,
     existing?.conflicts,
-    existing?.disabledRules,
+    pruned.disabledRules,
     existing?.resolvedConflictIds
   );
-
-  const nextWaivers = existing?.ruleWaivers
-    ? { ...existing.ruleWaivers }
-    : undefined;
-  if (nextWaivers) {
-    delete nextWaivers[pageId];
-  }
 
   let nextState: IssueSpecState = {
     issueKey: issueKey.toUpperCase(),
@@ -166,9 +197,8 @@ export async function removeIssueDoc(
     resolvedConflictIds: existing?.resolvedConflictIds,
     pinnedPageIds,
     removedPageIds,
-    disabledRules: existing?.disabledRules,
-    ruleWaivers:
-      nextWaivers && Object.keys(nextWaivers).length > 0 ? nextWaivers : undefined,
+    disabledRules: pruned.disabledRules,
+    ruleWaivers: pruned.ruleWaivers,
     customRules: existing?.customRules,
     latestComplianceReport: existing?.latestComplianceReport,
     sourceHash: existing?.sourceHash ?? '',
@@ -227,7 +257,9 @@ export async function pinIssueDoc(
     pinnedPageIds,
     removedPageIds,
     disabledRules: existing?.disabledRules,
+    ruleWaivers: existing?.ruleWaivers,
     customRules: existing?.customRules,
+    latestComplianceReport: existing?.latestComplianceReport,
     sourceHash: existing?.sourceHash ?? '',
     managedCommentId: existing?.managedCommentId,
     syncedTarget: existing?.syncedTarget ?? 'NONE',
@@ -367,8 +399,9 @@ export async function enrichStaleVersions(
       }
     }
 
+    let diffFetches = 0;
     const updatedDocs = await Promise.all(
-      state.docs.map(async (doc, idx) => {
+      state.docs.map(async (doc) => {
         const latestVer = versions[doc.pageId] ?? doc.latestPageVersion;
         if (latestVer && latestVer !== doc.latestPageVersion) {
           changed = true;
@@ -380,10 +413,11 @@ export async function enrichStaleVersions(
 
         if (
           options?.computeDiffs &&
-          idx < 3 &&
+          diffFetches < 3 &&
           hasDocDrift(candidateDoc) &&
           candidateDoc.driftDiff?.toVersion !== latestVer
         ) {
+          diffFetches += 1;
           try {
             const page = await getPageById(doc.pageId, false);
             if (page && latestVer) {
@@ -634,10 +668,15 @@ export async function dismissOutdatedDocs(
   );
   const pinnedPageIds = existing.pinnedPageIds.filter((id) => !outdatedIds.has(id));
   const docs = existing.docs.filter((d) => !outdatedIds.has(d.pageId));
+  const pruned = prunePageRuleState(
+    existing.disabledRules,
+    existing.ruleWaivers,
+    outdatedIds
+  );
   const conflicts = detectConflicts(
     docs,
     existing.conflicts,
-    existing.disabledRules,
+    pruned.disabledRules,
     existing.resolvedConflictIds
   );
 
@@ -645,6 +684,8 @@ export async function dismissOutdatedDocs(
     ...existing,
     docs,
     conflicts,
+    disabledRules: pruned.disabledRules,
+    ruleWaivers: pruned.ruleWaivers,
     pinnedPageIds,
     removedPageIds,
   };
@@ -681,10 +722,13 @@ export async function addCustomIssueRule(
     issueStatusCategory: existing?.issueStatusCategory,
     docs: existing?.docs ?? [],
     conflicts: existing?.conflicts ?? [],
+    resolvedConflictIds: existing?.resolvedConflictIds,
     pinnedPageIds: existing?.pinnedPageIds ?? [],
     removedPageIds: existing?.removedPageIds ?? [],
     disabledRules: existing?.disabledRules,
+    ruleWaivers: existing?.ruleWaivers,
     customRules: [...(existing?.customRules ?? []), newRule],
+    latestComplianceReport: existing?.latestComplianceReport,
     sourceHash: existing?.sourceHash ?? '',
     managedCommentId: existing?.managedCommentId,
     syncedTarget: existing?.syncedTarget ?? 'NONE',
@@ -976,10 +1020,15 @@ export async function migrateSupersededSpec(
       (d) => d.pageId !== oldPageId && d.pageId !== replacement.pageId
     );
     const docs = [newDocBase, ...remainingDocs];
+    const pruned = prunePageRuleState(
+      state.disabledRules,
+      state.ruleWaivers,
+      new Set([oldPageId])
+    );
     const conflicts = detectConflicts(
       docs,
       state.conflicts,
-      state.disabledRules,
+      pruned.disabledRules,
       state.resolvedConflictIds
     );
 
@@ -988,6 +1037,8 @@ export async function migrateSupersededSpec(
       ...state,
       docs,
       conflicts,
+      disabledRules: pruned.disabledRules,
+      ruleWaivers: pruned.ruleWaivers,
       pinnedPageIds,
       removedPageIds,
     };

@@ -207,8 +207,9 @@ export default function App() {
     }
   };
 
-  const handleRovoAsk = async (): Promise<void> => {
+  const handleRovoAsk = async (promptOverride?: string): Promise<void> => {
     const prompt =
+      promptOverride?.trim() ||
       rovoPrompt.trim() ||
       `Review active ADR conflicts and spec compliance across ${
         projectFilter || 'our Jira projects'
@@ -220,7 +221,9 @@ export default function App() {
         agentName: 'SpecGuard Architect',
         prompt,
       });
-      setRovoPrompt('');
+      if (!promptOverride) {
+        setRovoPrompt('');
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Unable to launch Rovo Chat.'
@@ -337,10 +340,17 @@ export default function App() {
     }
   };
 
+  const expiredWaiverPageIds = new Set(
+    (data?.expiredWaiverQueue ?? []).map((ew) => ew.pageId)
+  );
+
   const filteredSpecs = (data?.specs ?? []).filter((s) => {
     if (docTypeFilter !== 'ALL' && s.docType !== docTypeFilter) return false;
     if (healthFilter === 'CONFLICT' && s.conflictTicketKeys.length === 0) return false;
     if (healthFilter === 'SHIPPED_DRIFT' && s.shippedDriftTicketKeys.length === 0) {
+      return false;
+    }
+    if (healthFilter === 'EXPIRED_WAIVER' && !expiredWaiverPageIds.has(s.pageId)) {
       return false;
     }
     if (healthFilter === 'DRIFT' && !s.hasDrift) return false;
@@ -536,7 +546,12 @@ export default function App() {
         <button
           type="button"
           className={`sg-tab ${tab === 'map' ? 'active' : ''}`}
-          onClick={() => setTab('map')}
+          onClick={() => {
+            if (healthFilter === 'UNCOVERED_RISK') {
+              setHealthFilter('ALL');
+            }
+            setTab('map');
+          }}
         >
           Dependency Map
           <span className="sg-tab-badge">{data?.totals.specs ?? 0}</span>
@@ -901,7 +916,8 @@ export default function App() {
             </div>
           </div>
 
-          {(data?.expiredWaiverQueue.length ?? 0) > 0 && (
+          {(data?.expiredWaiverQueue.length ?? 0) > 0 &&
+            (healthFilter === 'ALL' || healthFilter === 'EXPIRED_WAIVER') && (
             <div className="sg-triage-card">
               <strong style={{ fontSize: 13.5, color: 'var(--ds-text-danger, #ae2e24)' }}>
                 Expired Rule Waivers ({data?.expiredWaiverQueue.length} expired)
@@ -1004,7 +1020,21 @@ export default function App() {
               </div>
             )}
 
-          {(data?.shippedDriftQueue.length ?? 0) > 0 && (
+          {healthFilter === 'UNCOVERED_RISK' &&
+            (data?.uncoveredHighRiskTickets.length ?? 0) === 0 && (
+              <div className="sg-empty">
+                <strong>No uncovered high-risk tickets found</strong>
+                <span>
+                  All recent open high-risk tickets in scope already have SpecGuard
+                  coverage.
+                </span>
+              </div>
+            )}
+
+          {(data?.shippedDriftQueue.length ?? 0) > 0 &&
+            (healthFilter === 'ALL' ||
+              healthFilter === 'SHIPPED_DRIFT' ||
+              healthFilter === 'DRIFT') && (
             <div className="sg-triage-card">
               <strong style={{ fontSize: 13.5, color: 'var(--ds-text-danger, #ae2e24)' }}>
                 Shipped Feature Drift ({data?.shippedDriftQueue.length} post-implementation
@@ -1077,7 +1107,8 @@ export default function App() {
             </div>
           )}
 
-          {(data?.conflictQueue.length ?? 0) > 0 && (
+          {(data?.conflictQueue.length ?? 0) > 0 &&
+            (healthFilter === 'ALL' || healthFilter === 'CONFLICT') && (
             <div className="sg-triage-card">
               <strong style={{ fontSize: 13.5, color: 'var(--ds-text-danger, #ae2e24)' }}>
                 Conflict Triage Queue ({data?.conflictQueue.length} unresolved)
@@ -1118,12 +1149,11 @@ export default function App() {
                       <button
                         type="button"
                         className="sg-btn sg-btn-primary"
-                        onClick={() => {
-                          setRovoPrompt(
+                        onClick={() =>
+                          void handleRovoAsk(
                             `Audit ${c.issueKey} and resolve conflict: ${c.summary}`
-                          );
-                          void handleRovoAsk();
-                        }}
+                          )
+                        }
                       >
                         Ask Rovo
                       </button>
@@ -1134,7 +1164,7 @@ export default function App() {
             </div>
           )}
 
-          {activeFilterLabel && (
+          {healthFilter !== 'UNCOVERED_RISK' && activeFilterLabel && (
             <div className="sg-active-filter-bar">
               <span>
                 Showing <strong>{filteredTickets.length}</strong> of{' '}
@@ -1147,7 +1177,7 @@ export default function App() {
             </div>
           )}
 
-          {filteredTickets.length === 0 ? (
+          {healthFilter === 'UNCOVERED_RISK' ? null : filteredTickets.length === 0 ? (
             (data?.totals.tickets ?? 0) > 0 && activeFilterLabel ? (
               <div className="sg-empty">
                 <strong>{`No tickets match "${activeFilterLabel}"`}</strong>

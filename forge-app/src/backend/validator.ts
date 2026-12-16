@@ -1,3 +1,4 @@
+import { getIssue } from './services/jiraApiService';
 import { getIssueState } from './services/kvsService';
 import {
   evaluateComplianceGate,
@@ -19,7 +20,19 @@ interface WorkflowValidatorPayload {
 export async function runComplianceGate(
   payload: WorkflowValidatorPayload
 ): Promise<ComplianceGateResult> {
-  const issueKey = payload?.issue?.key;
+  let issueKey = payload?.issue?.key;
+  if (!issueKey && payload?.issue?.id) {
+    try {
+      const issue = await getIssue(String(payload.issue.id), false);
+      issueKey = issue.issueKey;
+    } catch (err) {
+      console.warn(
+        `SpecGuard workflowValidator issue lookup failed for id ${payload.issue.id}:`,
+        err
+      );
+      return { result: true };
+    }
+  }
   if (!issueKey) {
     return { result: true };
   }
