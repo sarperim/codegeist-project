@@ -9,6 +9,7 @@ import type {
   McpGuardrailsResponse,
   McpSearchSpecsResponse,
   McpSubmitComplianceResponse,
+  McpTokenTelemetry,
 } from '../../shared/types';
 import { searchCandidatePages } from '../services/confluenceService';
 import { getIssue } from '../services/jiraApiService';
@@ -19,6 +20,10 @@ import {
   scanIssue,
   submitComplianceReport,
 } from '../services/specOrchestrator';
+
+function estimateTokens(text: string): number {
+  return Math.max(1, Math.ceil(text.length / 4));
+}
 
 function parseJsonInput<T>(value: unknown, fallback: T): T {
   if (typeof value === 'string') {
@@ -110,6 +115,34 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
     ? 'BLOCKING CONFLICT DETECTED: Stop and ask the developer to resolve the conflicting ADRs before writing code. Still fetch the Confluence Page IDs below for context.'
     : 'Fetch every Confluence Page ID listed in activeSpecs via Confluence MCP before writing code, obey all MUST/MUST NOT rules (plus customRules, ignoring waivedRules), and call submit-compliance-report with file-path evidence when finished.';
 
+  const activeRuleCount =
+    activeSpecs.reduce(
+      (sum, s) => sum + s.mustRules.length + s.mustNotRules.length,
+      0
+    ) + customRules.length;
+  const estimatedContextTokens = estimateTokens(
+    JSON.stringify({ activeSpecs, customRules, waivedRules, conflicts: state.conflicts })
+  );
+  const estimatedFullDocsTokens = Math.max(
+    estimatedContextTokens,
+    activeSpecs.length * 1200
+  );
+  const compressionRatioPercent =
+    estimatedFullDocsTokens > 0
+      ? Math.max(
+          0,
+          Math.round((1 - estimatedContextTokens / estimatedFullDocsTokens) * 100)
+        )
+      : 0;
+
+  const telemetry: McpTokenTelemetry = {
+    activeSpecCount: activeSpecs.length,
+    activeRuleCount,
+    estimatedContextTokens,
+    estimatedFullDocsTokens,
+    compressionRatioPercent,
+  };
+
   return {
     issueKey: state.issueKey,
     auditLevel: state.auditLevel,
@@ -120,6 +153,7 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
     warnings,
     conflicts: state.conflicts,
     latestComplianceReport: state.latestComplianceReport,
+    telemetry,
     instruction,
   };
 }

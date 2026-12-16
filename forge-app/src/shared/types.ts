@@ -115,6 +115,14 @@ export interface JiraIssueData {
   components: string[];
 }
 
+export interface McpTokenTelemetry {
+  activeSpecCount: number;
+  activeRuleCount: number;
+  estimatedContextTokens: number;
+  estimatedFullDocsTokens: number;
+  compressionRatioPercent: number;
+}
+
 export interface McpGuardrailsResponse {
   issueKey: string;
   auditLevel: AuditLevel;
@@ -155,6 +163,7 @@ export interface McpGuardrailsResponse {
     supersededByRef?: string;
   }>;
   conflicts: ConflictAlert[];
+  telemetry?: McpTokenTelemetry;
   instruction: string;
 }
 
@@ -239,4 +248,92 @@ export interface McpSubmitComplianceResponse {
   issueKey: string;
   report: ComplianceReport;
   syncedTarget: SyncedTarget;
+}
+
+export interface HubSpecSummary {
+  pageId: string;
+  title: string;
+  spaceKey: string;
+  url: string;
+  docType: DocType;
+  lifecycleStatus: LifecycleStatus;
+  supersededByRef?: string;
+  mustRules: string[];
+  mustNotRules: string[];
+  pageVersion?: number;
+  latestPageVersion?: number;
+  hasDrift: boolean;
+  affectedTicketKeys: string[];
+  conflictTicketKeys: string[];
+  blastRadiusScore: number;
+}
+
+export interface HubTicketSummary {
+  issueKey: string;
+  projectKey: string;
+  linkedSpecCount: number;
+  activeConflictCount: number;
+  driftCount: number;
+  waivedRuleCount: number;
+  auditLevel: AuditLevel;
+  syncedTarget: SyncedTarget;
+  complianceStatus: 'PASSED' | 'FAILED' | 'PARTIAL' | 'PENDING';
+  linkedPageIds: string[];
+  conflictPageIds: string[];
+  driftPageIds: string[];
+  lastSyncedAt?: string;
+}
+
+export interface HubWaiverAuditItem {
+  issueKey: string;
+  projectKey: string;
+  pageId: string;
+  docTitle: string;
+  ruleType: 'MUST' | 'MUST_NOT';
+  ruleText: string;
+  reason: string;
+  waivedBy: string;
+  waivedAt: string;
+}
+
+export interface HubComplianceAuditItem {
+  issueKey: string;
+  projectKey: string;
+  agentName: string;
+  overallStatus: 'PASSED' | 'FAILED' | 'PARTIAL';
+  passCount: number;
+  failCount: number;
+  waivedCount: number;
+  summary: string;
+  submittedAt: string;
+}
+
+export interface HubOverviewResponse {
+  projectKeyFilter?: string;
+  projects: string[];
+  complianceScore: number;
+  totals: {
+    specs: number;
+    tickets: number;
+    conflicts: number;
+    driftSpecs: number;
+    waivers: number;
+    verifiedTickets: number;
+  };
+  specs: HubSpecSummary[];
+  tickets: HubTicketSummary[];
+  waivers: HubWaiverAuditItem[];
+  complianceReports: HubComplianceAuditItem[];
+}
+
+export interface ConfluenceMacroResponse {
+  pageId: string;
+  spec?: HubSpecSummary;
+  governedTickets: Array<{
+    issueKey: string;
+    projectKey: string;
+    status: 'CONFLICT' | 'DRIFT' | 'COMPLIANT';
+    auditLevel: AuditLevel;
+    complianceStatus: 'PASSED' | 'FAILED' | 'PARTIAL' | 'PENDING';
+  }>;
 }

@@ -1,4 +1,4 @@
-import { kvs } from '@forge/kvs';
+import { kvs, WhereConditions } from '@forge/kvs';
 import {
   DEFAULT_AUTO_SYNC,
   DEFAULT_COMMENT_FALLBACK,
@@ -135,6 +135,40 @@ export async function saveProjectSettings(
 
 export async function getIssueState(issueKey: string): Promise<IssueSpecState | undefined> {
   return kvs.get<IssueSpecState>(issueStateKey(issueKey));
+}
+
+export async function listAllIssueStates(limit = 100): Promise<IssueSpecState[]> {
+  const results: IssueSpecState[] = [];
+  let cursor: string | undefined;
+
+  while (results.length < limit) {
+    const pageLimit = Math.min(50, limit - results.length);
+    let query = kvs
+      .query()
+      .where('key', WhereConditions.beginsWith('issue:'))
+      .limit(pageLimit);
+    if (cursor) {
+      query = query.cursor(cursor);
+    }
+
+    const page = await query.getMany();
+    for (const entry of page.results) {
+      if (
+        entry.key.endsWith(':state') &&
+        entry.value &&
+        typeof entry.value === 'object'
+      ) {
+        results.push(entry.value as IssueSpecState);
+      }
+    }
+
+    if (!page.nextCursor || page.results.length === 0) {
+      break;
+    }
+    cursor = page.nextCursor;
+  }
+
+  return results;
 }
 
 /**

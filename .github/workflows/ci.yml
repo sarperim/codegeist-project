@@ -36,6 +36,15 @@ jobs:
             echo "forge-app/package.json not created yet; skipping install."
           fi
 
+      - name: Install Architect Hub dependencies & build Custom UI
+        run: |
+          if [ -f forge-app/static/architect-hub/package.json ]; then
+            cd forge-app/static/architect-hub
+            npm ci || npm install
+            npm run typecheck
+            npm run build
+          fi
+
       - name: Policy Gate (NFR-01 / NFR-04)
         run: npm run check:policy
 

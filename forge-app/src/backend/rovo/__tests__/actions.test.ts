@@ -162,6 +162,10 @@ describe('rovo:mcp response builders', () => {
     expect(guardrails.waivedRules[0].reason).toContain('Legacy migration script');
     expect(guardrails.waivedRules[0].waivedBy).toBe('Sarp');
     expect(guardrails.latestComplianceReport?.overallStatus).toBe('PASSED');
+    expect(guardrails.telemetry?.activeSpecCount).toBe(1);
+    expect(guardrails.telemetry?.activeRuleCount).toBe(1);
+    expect(guardrails.telemetry?.estimatedContextTokens).toBeGreaterThan(0);
+    expect(guardrails.telemetry?.compressionRatioPercent).toBeGreaterThan(0);
 
     const normalized = normalizeComplianceChecks(
       JSON.stringify([
