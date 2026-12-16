@@ -12,6 +12,7 @@ import {
   Textfield,
   xcss,
 } from '@forge/react';
+import { formatDocTypeLabel } from '../../../shared/constants';
 import {
   getConflictingRuleMapForDoc,
   getEffectiveDocRules,
@@ -65,6 +66,15 @@ const conflictRuleStyle = xcss({
   borderWidth: 'border.width',
   borderStyle: 'solid',
   borderColor: 'color.border.danger',
+  borderRadius: 'border.radius',
+});
+
+const waivedRuleStyle = xcss({
+  padding: 'space.075',
+  backgroundColor: 'color.background.warning',
+  borderWidth: 'border.width',
+  borderStyle: 'solid',
+  borderColor: 'color.border',
   borderRadius: 'border.radius',
 });
 
@@ -220,6 +230,26 @@ export const SpecCard: React.FC<SpecCardProps> = ({
     ) : null;
 
     if (!matchingConflicts || matchingConflicts.length === 0) {
+      if (!checked && !waiverPrompt) {
+        return (
+          <Box key={`${ruleType}-${idx}`} xcss={waivedRuleStyle}>
+            <Stack space="space.050">
+              <Inline space="space.075" alignBlock="center">
+                <Lozenge appearance="moved">WAIVED</Lozenge>
+                <Text>
+                  {waiverRecord
+                    ? `By ${waiverRecord.waivedByName ?? waiverRecord.waivedByAccountId} · ${waiverRecord.waivedAt.slice(0, 10)}`
+                    : 'Waived for this ticket'}
+                </Text>
+              </Inline>
+              {checkbox}
+              {waiverRecord?.reason && (
+                <Text>{`Reason: "${waiverRecord.reason}"`}</Text>
+              )}
+            </Stack>
+          </Box>
+        );
+      }
       if (!waiverPrompt && !waiverAuditLine) {
         return checkbox;
       }
@@ -266,13 +296,13 @@ export const SpecCard: React.FC<SpecCardProps> = ({
       <Stack space="space.100">
         <Inline spread="space-between" alignBlock="center">
           <Inline space="space.075" alignBlock="center">
-            <Lozenge appearance="inprogress">{doc.docType}</Lozenge>
+            <Lozenge appearance="inprogress">{formatDocTypeLabel(doc.docType)}</Lozenge>
             {doc.lifecycleStatus !== 'ACTIVE' && (
               <Lozenge appearance={getStatusAppearance(doc.lifecycleStatus)}>
                 {doc.lifecycleStatus}
               </Lozenge>
             )}
-            <Lozenge appearance="default">{`${doc.confidence}%`}</Lozenge>
+            <Lozenge appearance="default">{`${doc.confidence}% match`}</Lozenge>
             <Lozenge appearance="new">{getSourceLabel(doc.source)}</Lozenge>
             {hasHighConflict && (
               <Lozenge appearance="removed" isBold>
@@ -298,7 +328,7 @@ export const SpecCard: React.FC<SpecCardProps> = ({
               appearance="subtle"
               onClick={() => onToggleExpand(doc.pageId)}
             >
-              {expanded ? 'Collapse' : 'Rules'}
+              {expanded ? 'Hide rules ▴' : 'Show rules ▾'}
             </Button>
             <Button
               appearance="subtle"
@@ -323,18 +353,18 @@ export const SpecCard: React.FC<SpecCardProps> = ({
 
             {doc.mustRules.length > 0 && (
               <Stack space="space.050">
-                <Text>
-                  <Strong>MUST (uncheck to waive for this ticket):</Strong>
-                </Text>
+                <Inline space="space.075" alignBlock="center">
+                  <Lozenge appearance="inprogress">MUST</Lozenge>
+                </Inline>
                 {doc.mustRules.map((rule, idx) => renderRuleRow('MUST', rule, idx))}
               </Stack>
             )}
 
             {doc.mustNotRules.length > 0 && (
               <Stack space="space.050">
-                <Text>
-                  <Strong>MUST NOT (uncheck to waive for this ticket):</Strong>
-                </Text>
+                <Inline space="space.075" alignBlock="center">
+                  <Lozenge appearance="removed">MUST NOT</Lozenge>
+                </Inline>
                 {doc.mustNotRules.map((rule, idx) =>
                   renderRuleRow('MUST_NOT', rule, idx)
                 )}

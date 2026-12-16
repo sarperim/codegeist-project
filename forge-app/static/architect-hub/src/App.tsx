@@ -19,6 +19,21 @@ async function invokeHub<T>(
 type HubTab = 'map' | 'governance' | 'audit';
 type HealthFilter = 'ALL' | 'CONFLICT' | 'DRIFT';
 
+function formatDocType(docType: string): string {
+  switch (docType) {
+    case 'BA_SPEC':
+      return 'BA Spec';
+    case 'ARCHITECTURE':
+      return 'Architecture';
+    case 'SECURITY':
+      return 'Security';
+    case 'ADR':
+      return 'ADR';
+    default:
+      return docType;
+  }
+}
+
 function ComplianceRing({ score }: { score: number }) {
   const radius = 20;
   const circ = 2 * Math.PI * radius;
@@ -27,42 +42,45 @@ function ComplianceRing({ score }: { score: number }) {
   const stroke = clamped >= 80 ? '#1F845A' : clamped >= 50 ? '#E2B203' : '#C9372C';
 
   return (
-    <div style={{ position: 'relative', width: 52, height: 52 }}>
-      <svg viewBox="0 0 52 52" width={52} height={52}>
-        <circle
-          cx={26}
-          cy={26}
-          r={radius}
-          fill="none"
-          stroke="var(--ds-border, #091E4224)"
-          strokeWidth={5}
-        />
-        <circle
-          cx={26}
-          cy={26}
-          r={radius}
-          fill="none"
-          stroke={stroke}
-          strokeWidth={5}
-          strokeLinecap="round"
-          strokeDasharray={circ}
-          strokeDashoffset={offset}
-          transform="rotate(-90 26 26)"
-        />
-      </svg>
-      <span
-        style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 11.5,
-          fontWeight: 700,
-        }}
-      >
-        {score}%
-      </span>
+    <div className="sg-ring-wrap">
+      <div style={{ position: 'relative', width: 52, height: 52 }}>
+        <svg viewBox="0 0 52 52" width={52} height={52}>
+          <circle
+            cx={26}
+            cy={26}
+            r={radius}
+            fill="none"
+            stroke="var(--ds-border, #091E4224)"
+            strokeWidth={5}
+          />
+          <circle
+            cx={26}
+            cy={26}
+            r={radius}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={5}
+            strokeLinecap="round"
+            strokeDasharray={circ}
+            strokeDashoffset={offset}
+            transform="rotate(-90 26 26)"
+          />
+        </svg>
+        <span
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 11.5,
+            fontWeight: 700,
+          }}
+        >
+          {score}%
+        </span>
+      </div>
+      <span className="sg-ring-caption">Compliance</span>
     </div>
   );
 }
@@ -211,16 +229,34 @@ export default function App() {
   const selectedSpec =
     filteredSpecs.find((s) => s.pageId === selectedPageId) ?? filteredSpecs[0] ?? null;
 
+  const activeFilterParts: string[] = [];
+  if (docTypeFilter !== 'ALL') {
+    activeFilterParts.push(formatDocType(docTypeFilter));
+  }
+  if (healthFilter === 'CONFLICT') {
+    activeFilterParts.push('Conflicts Only');
+  } else if (healthFilter === 'DRIFT') {
+    activeFilterParts.push('Spec Drift Only');
+  }
+  const activeFilterLabel =
+    activeFilterParts.length > 0 ? activeFilterParts.join(' · ') : null;
+
+  const resetFilters = (): void => {
+    setDocTypeFilter('ALL');
+    setHealthFilter('ALL');
+  };
+
   return (
     <div className="sg-page">
       <header className="sg-header">
         <div className="sg-title-group">
           <ComplianceRing score={data?.complianceScore ?? 100} />
           <div>
-            <h1 className="sg-title">
-              SpecGuard Architect Hub
-              {lockedProject ? ` · ${lockedProject}` : ''}
-            </h1>
+            <h2 className="sg-title" style={{ fontSize: 17 }}>
+              {lockedProject
+                ? `${lockedProject} Architecture Governance`
+                : 'Architecture Governance Overview'}
+            </h2>
             <p className="sg-subtitle">
               Live Confluence Spec ↔ Jira Ticket dependency graph, blast radius,
               auditable waivers, and coding-agent verification.
@@ -327,7 +363,7 @@ export default function App() {
           onClick={() => setTab('map')}
         >
           Dependency Map
-          <span className="sg-tab-badge">{filteredSpecs.length}</span>
+          <span className="sg-tab-badge">{data?.totals.specs ?? 0}</span>
         </button>
         <button
           type="button"
@@ -335,7 +371,7 @@ export default function App() {
           onClick={() => setTab('governance')}
         >
           Ticket Governance
-          <span className="sg-tab-badge">{filteredTickets.length}</span>
+          <span className="sg-tab-badge">{data?.totals.tickets ?? 0}</span>
         </button>
         <button
           type="button"
@@ -360,7 +396,7 @@ export default function App() {
                   className={`sg-chip ${docTypeFilter === dt ? 'active' : ''}`}
                   onClick={() => setDocTypeFilter(dt)}
                 >
-                  {dt === 'ALL' ? 'All Types' : dt}
+                  {dt === 'ALL' ? 'All Types' : formatDocType(dt)}
                 </button>
               ))}
             </div>
@@ -382,11 +418,27 @@ export default function App() {
             </div>
           </div>
 
+          {activeFilterLabel && (
+            <div className="sg-active-filter-bar">
+              <span>
+                Showing <strong>{filteredSpecs.length}</strong> spec(s) &amp;{' '}
+                <strong>{filteredTickets.length}</strong> ticket(s) for filter:{' '}
+                <strong>{activeFilterLabel}</strong>
+              </span>
+              <button type="button" className="sg-btn" onClick={resetFilters}>
+                Reset Filters
+              </button>
+            </div>
+          )}
+
           <div className="sg-map-layout">
             <DependencyMap
               specs={filteredSpecs}
               tickets={filteredTickets}
               selectedPageId={selectedSpec?.pageId ?? null}
+              hasUnfilteredData={(data?.totals.tickets ?? 0) > 0}
+              activeFilterLabel={activeFilterLabel}
+              onResetFilters={resetFilters}
               onSelectSpec={(pageId) => setSelectedPageId(pageId)}
               onOpenTicket={handleOpenTicket}
             />
@@ -395,7 +447,9 @@ export default function App() {
               {selectedSpec ? (
                 <>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <span className="sg-lozenge sg-loz-info">{selectedSpec.docType}</span>
+                    <span className="sg-lozenge sg-loz-info">
+                      {formatDocType(selectedSpec.docType)}
+                    </span>
                     {selectedSpec.lifecycleStatus !== 'ACTIVE' && (
                       <span className="sg-lozenge sg-loz-danger">
                         {selectedSpec.lifecycleStatus}
@@ -499,11 +553,41 @@ export default function App() {
 
       {tab === 'governance' && (
         <section className="sg-surface">
-          {filteredTickets.length === 0 ? (
-            <div className="sg-empty">
-              <strong>No tracked Jira tickets match this filter</strong>
-              <span>Open a Jira ticket or run 1-Click Full Demo Setup in Project Settings.</span>
+          {activeFilterLabel && (
+            <div className="sg-active-filter-bar">
+              <span>
+                Showing <strong>{filteredTickets.length}</strong> of{' '}
+                <strong>{data?.totals.tickets ?? 0}</strong> ticket(s) for filter:{' '}
+                <strong>{activeFilterLabel}</strong>
+              </span>
+              <button type="button" className="sg-btn" onClick={resetFilters}>
+                Reset Filters
+              </button>
             </div>
+          )}
+
+          {filteredTickets.length === 0 ? (
+            (data?.totals.tickets ?? 0) > 0 && activeFilterLabel ? (
+              <div className="sg-empty">
+                <strong>{`No tickets match "${activeFilterLabel}"`}</strong>
+                <span>Reset filters to view all tracked Jira tickets.</span>
+                <button
+                  type="button"
+                  className="sg-btn sg-btn-primary"
+                  style={{ marginTop: 6 }}
+                  onClick={resetFilters}
+                >
+                  Reset Filters
+                </button>
+              </div>
+            ) : (
+              <div className="sg-empty">
+                <strong>No tracked Jira tickets yet</strong>
+                <span>
+                  Open a Jira ticket or run 1-Click Full Demo Setup in Project Settings.
+                </span>
+              </div>
+            )
           ) : (
             <table className="sg-table">
               <thead>

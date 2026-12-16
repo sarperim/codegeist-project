@@ -12,6 +12,7 @@ import ForgeReconciler, {
   useProductContext,
   xcss,
 } from '@forge/react';
+import { formatDocTypeLabel } from '../../shared/constants';
 import type { ConfluenceMacroResponse } from '../../shared/types';
 import { invokeRpc } from '../utils/invokeRpc';
 
@@ -119,7 +120,9 @@ const ConfluenceMacroApp: React.FC = () => {
               <Strong>SpecGuard Live Governance Status</Strong>
             </Text>
             {spec && (
-              <Lozenge appearance="inprogress">{spec.docType}</Lozenge>
+              <Lozenge appearance="inprogress">
+                {formatDocTypeLabel(spec.docType)}
+              </Lozenge>
             )}
             {spec && spec.lifecycleStatus !== 'ACTIVE' && (
               <Lozenge appearance="removed">{spec.lifecycleStatus}</Lozenge>

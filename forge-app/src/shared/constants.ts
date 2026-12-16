@@ -1,3 +1,5 @@
+import type { DocType } from './types';
+
 export const DEFAULT_LABELS: string[] = [
   'adr',
   'rfc',
@@ -58,9 +60,24 @@ export const DEFAULT_MIN_CONFIDENCE = 45;
 export const DEFAULT_AUTO_SYNC = true;
 export const DEFAULT_COMMENT_FALLBACK = true;
 
-export const MANAGED_MARKER = 'SPECGUARD:MANAGED:v1';
-export const MANAGED_COMMENT_HTML_MARKER = `<!-- ${MANAGED_MARKER} -->`;
+export const MANAGED_MARKER = 'Managed by SpecGuard';
+export const LEGACY_MANAGED_MARKER = 'SPECGUARD:MANAGED:v1';
+export const MANAGED_COMMENT_HTML_MARKER = `<!-- ${LEGACY_MANAGED_MARKER} -->`;
+export const MANAGED_COMMENT_FOOTER = '*Managed by SpecGuard · Do not edit manually*';
 export const REMOTELINK_PREFIX = 'specguard:confluence:';
+
+export function formatDocTypeLabel(docType: DocType): string {
+  switch (docType) {
+    case 'BA_SPEC':
+      return 'BA Spec';
+    case 'ARCHITECTURE':
+      return 'Architecture';
+    case 'SECURITY':
+      return 'Security';
+    default:
+      return 'ADR';
+  }
+}
 export const MAX_CANDIDATES = 25;
 
 export const MAX_RULES_PER_DOC = 5;
