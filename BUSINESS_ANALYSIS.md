@@ -45,7 +45,9 @@ Because Jira tickets rarely duplicate every relevant Confluence ADR or BA constr
   - Human-in-the-loop `jira:issuePanel` (Forge UI Kit) with Remove (deny-list), Search & Pin, and Re-scan.
   - Native Jira Remote Links + `Agent Context` custom field sync with zero-config managed-comment fallback.
   - Atlassian Rovo Agent (`rovo:agent`), reusable Skill (`rovo:skill`), and Forge Actions (`action`).
-  - Forge-hosted MCP Server (`rovo:mcp`) exposing 3 structured guardrail/checklist tools on `mcp.atlassian.com`.
+  - Forge-hosted MCP Server (`rovo:mcp`) exposing 4 structured guardrail/checklist/compliance-report tools on `mcp.atlassian.com` with token-budget telemetry.
+  - SpecGuard Architect Hub (`jira:globalPage` & `jira:projectPage`) with interactive SVG Dependency Map, Blast Radius, Ticket Governance, and Audit & Waivers Log.
+  - Confluence Live Status Macro (`macro`) and proactive Confluence Spec Drift trigger (`avi:confluence:updated:page`).
   - Reproducible Before-vs-After coding-agent demo + public YouTube video (< 5 min) + shared Forge installation link.
 - **P1 (Planned Polish):**
   - 1-click creation of the `Agent Context` custom field from Project Settings.
@@ -67,7 +69,7 @@ Because Jira tickets rarely duplicate every relevant Confluence ADR or BA constr
 **Description:** Project admins must be able to configure which Confluence spaces, labels, confidence threshold, and Jira sync target SpecGuard uses for a Jira project, while new installs work out of the box with sensible defaults.
 
 **Acceptance Criteria:**
-- **AC-01.1:** Given a Jira project where SpecGuard has never been configured, when the app runs on an issue or opens settings, then default settings (`labels: ["adr", "ba-spec", "architecture"]`, `autoSync: true`, `minConfidence: 45`, `commentFallback: true`) are applied without error.
+- **AC-01.1:** Given a Jira project where SpecGuard has never been configured, when the app runs on an issue or opens settings, then default settings (`labels: ["adr", "rfc", "prd", "ba-spec", "architecture", "design-doc", "security-policy"]`, `autoSync: true`, `minConfidence: 45`, `commentFallback: true`) are applied without error, and 1-click Team Terminology Presets + 1-Click Full Demo Setup are available in Settings.
 - **AC-01.2:** Given a project admin opens `SpecGuard Settings` (`jira:projectSettingsPage`), when they update Confluence spaces, discovery labels, auto-sync mode, or confidence threshold and click **Save**, then the settings persist in `@forge/kvs` and reload accurately on refresh.
 - **AC-01.3:** Given no `Agent Context` custom field is configured yet, when the admin clicks **Create `Agent Context` Field** (`P1`) or leaves it unconfigured (`P0`), then SpecGuard either provisions/binds the field or transparently uses the managed Jira comment fallback without failing.
 
@@ -140,10 +142,11 @@ Because Jira tickets rarely duplicate every relevant Confluence ADR or BA constr
 **Description:** SpecGuard must expose a Forge-hosted MCP server via `rovo:mcp` with JSON-Schema-validated tools callable by external coding agents (Claude Code / Cursor) through `mcp.atlassian.com`.
 
 **Acceptance Criteria:**
-- **AC-08.1:** Given SpecGuard is deployed with the `rovo:mcp` module and `app.rovo` metadata, when an MCP client (Claude Code or Cursor) connects to Atlassian's managed MCP server, then SpecGuard's 3 tools (`Get Issue Guardrails`, `Search Architecture Specs`, `Get Compliance Checklist`) appear in tool discovery.
-- **AC-08.2:** Given Claude Code / Cursor invokes `get-issue-guardrails(issueKey="PROJ-12")`, when executed, then it returns valid structured JSON containing active Confluence Page IDs, `mustRules`, `mustNotRules`, deprecated warnings, and any `conflicts`.
+- **AC-08.1:** Given SpecGuard is deployed with the `rovo:mcp` module and `app.rovo` metadata, when an MCP client (Claude Code, Cursor, or Gemini) connects to Atlassian's managed MCP server, then SpecGuard's 4 tools (`Get Issue Guardrails`, `Search Architecture Specs`, `Get Compliance Checklist`, `Submit Compliance Report`) appear in tool discovery.
+- **AC-08.2:** Given Claude Code / Cursor invokes `get-issue-guardrails(issueKey="PROJ-12")`, when executed, then it returns valid structured JSON containing active Confluence Page IDs, `mustRules`, `mustNotRules`, auditable `waivedRules`, `conflicts`, and `telemetry` (context token count & compression ratio).
 - **AC-08.3:** Given Claude Code / Cursor invokes `search-architecture-specs(projectKey="PROJ", query="webhook")`, when executed, then it returns ranked Confluence spec matches scoped to the project's settings.
 - **AC-08.4:** Given Claude Code / Cursor invokes `get-compliance-checklist(issueKey="PROJ-12")`, when executed, then it returns `hasBlockingConflicts` and an explicit list of `MUST`/`MUST NOT` checks for diff self-verification.
+- **AC-08.5:** Given a coding agent finishes implementing `PROJ-12` and invokes `submit-compliance-report`, when executed, then SpecGuard persists the agent's pass/fail/waived file-path evidence and syncs it to Jira and the Architect Hub.
 
 ---
 
@@ -166,8 +169,27 @@ Because Jira tickets rarely duplicate every relevant Confluence ADR or BA constr
 
 **Acceptance Criteria:**
 - **AC-10.1:** App is deployed to the `production` Forge environment and a working Forge **Installation Link** (*Start sharing your app*) is generated and tested on a clean project.
-- **AC-10.2:** A public **YouTube demo video (< 5 minutes)** demonstrates: Before vs. After coding agent behavior, Jira Issue Panel & Project Settings, Rovo Agent + Skill audit, and Forge `rovo:mcp` tool invocation.
+- **AC-10.2:** A public **YouTube demo video (< 5 minutes)** demonstrates: Before vs. After coding agent behavior, Jira Issue Panel & Project Settings, Architect Hub Dependency Map, Rovo Agent + Skill audit, and Forge `rovo:mcp` tool invocation.
 - **AC-10.3:** Devpost form clearly selects **Apps for Software Teams**, declares both bonus prizes (**Best Agents — Rovo/Assignable agents** and **Best app with Atlassian MCP**), and includes clear judge testing instructions + sample ADR copy-paste snippets.
+
+---
+
+### FR-11: SpecGuard Architect Hub (`jira:globalPage` & `jira:projectPage`) (`P0`)
+**Description:** Architects and engineering managers must have a cross-project command center inside Jira (styled natively with Atlassian Design System `--ds-*` tokens) to visualize Spec-to-Ticket dependencies, Blast Radius, Board Governance, and auditable Waivers/Compliance Reports.
+
+**Acceptance Criteria:**
+- **AC-11.1:** Opening **Apps → SpecGuard Hub** (`jira:globalPage`) or the project sidebar **SpecGuard Hub** (`jira:projectPage`) renders a Compliance Ring KPI header, interactive SVG **Dependency Map** (Confluence Specs ↔ Jira Tickets with red conflict and amber drift edges), and clickable **Spec Blast Radius** details.
+- **AC-11.2:** Switching to **Ticket Governance** displays all tracked Jira tickets with spec counts, conflict/drift/waiver counts, agent verification status, and 1-click **Re-scan**.
+- **AC-11.3:** Switching to **Audit & Waivers** displays all recorded per-rule waivers (who waived what, when, and why) and submitted `Agent Compliance Reports`.
+
+---
+
+### FR-12: Confluence Live Status Macro & Proactive Spec Drift (`P0`)
+**Description:** Confluence spec authors must see which Jira tickets depend on their page directly inside Confluence, and editing a governed Confluence page must proactively flag Spec Drift on affected Jira tickets.
+
+**Acceptance Criteria:**
+- **AC-12.1:** Inserting the **SpecGuard Live Status** (`macro`) on a Confluence page lists all governed Jira tickets with live `COMPLIANT`, `DRIFT`, or `CONFLICT` badges.
+- **AC-12.2:** Updating a Confluence page linked to one or more Jira tickets triggers `avi:confluence:updated:page` and updates `latestPageVersion` in `@forge/kvs` so affected Jira tickets immediately surface **Spec Drift Detected**.
 
 ---
 
@@ -201,6 +223,8 @@ Use this checklist on **Day 5–7** to verify that the finished build meets ever
 | **FR-08** | P0 | Connect Claude Code / Cursor to `mcp.atlassian.com` and call all 3 `rovo:mcp` tools | All 3 tools discoverable and return valid JSON guardrails & checklist | [ ] |
 | **FR-09** | P0 | Run Before-vs-After coding agent test on `PROJ-12` | "Before" violates ≥2 ADRs; "After" obeys 100% of active rules & outputs checklist | [ ] |
 | **FR-10** | P0 | Check production deploy, shared install link, public YouTube video (<5m), Devpost form | All deliverables verified before **Dec 22, 11:00 PM GMT+3** | [ ] |
+| **FR-11** | P0 | Open **SpecGuard Hub** (`globalPage` & `projectPage`) → inspect Dependency Map, Blast Radius, Governance & Audit tabs | Graph, KPIs, waivers, and compliance reports render live from KVS | [ ] |
+| **FR-12** | P0 | Insert **SpecGuard Live Status** macro on Confluence page + edit page version | Macro lists governed Jira tickets; edit triggers proactive Spec Drift | [ ] |
 | **NFR-01** | P0 | Audit `manifest.yml` & `forge lint` | Zero external fetch egress, zero external API keys, zero `@forge/llm` | [ ] |
 | **NFR-02** | P0 | Time trigger & UI panel load in `forge logs` | Auto-link < 5s; panel load < 2s | [ ] |
 | **NFR-03** | P0 | Run 3 consecutive re-scans + check `forge logs` after sync | `sourceHash` stops loop immediately; 0 duplicate Remote Links/comments | [ ] |

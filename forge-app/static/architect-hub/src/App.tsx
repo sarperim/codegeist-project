@@ -1,0 +1,687 @@
+import React, { useEffect, useState } from 'react';
+import { invoke, router, rovo, view } from '@forge/bridge';
+import type { HubOverviewResponse } from '../../../src/shared/types';
+import { DependencyMap } from './components/DependencyMap';
+
+async function invokeHub<T>(
+  functionKey: string,
+  payload?: Record<string, unknown>
+): Promise<T> {
+  const res = (await invoke(functionKey, payload)) as
+    | T
+    | { payload?: T; body?: T };
+  if (res && typeof res === 'object' && 'payload' in res && res.payload !== undefined) {
+    return res.payload;
+  }
+  return res as T;
+}
+
+type HubTab = 'map' | 'governance' | 'audit';
+type HealthFilter = 'ALL' | 'CONFLICT' | 'DRIFT';
+
+function ComplianceRing({ score }: { score: number }) {
+  const radius = 20;
+  const circ = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(100, score));
+  const offset = circ - (clamped / 100) * circ;
+  const stroke = clamped >= 80 ? '#1F845A' : clamped >= 50 ? '#E2B203' : '#C9372C';
+
+  return (
+    <div style={{ position: 'relative', width: 52, height: 52 }}>
+      <svg viewBox="0 0 52 52" width={52} height={52}>
+        <circle
+          cx={26}
+          cy={26}
+          r={radius}
+          fill="none"
+          stroke="var(--ds-border, #091E4224)"
+          strokeWidth={5}
+        />
+        <circle
+          cx={26}
+          cy={26}
+          r={radius}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={5}
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
+          transform="rotate(-90 26 26)"
+        />
+      </svg>
+      <span
+        style={{
+          position: 'absolute',
+          inset: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: 11.5,
+          fontWeight: 700,
+        }}
+      >
+        {score}%
+      </span>
+    </div>
+  );
+}
+
+export default function App() {
+  const [tab, setTab] = useState<HubTab>('map');
+  const [projectFilter, setProjectFilter] = useState<string>('');
+  const [lockedProject, setLockedProject] = useState<string | null>(null);
+  const [docTypeFilter, setDocTypeFilter] = useState<string>('ALL');
+  const [healthFilter, setHealthFilter] = useState<HealthFilter>('ALL');
+  const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
+
+  const [data, setData] = useState<HubOverviewResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [rovoAvailable, setRovoAvailable] = useState(false);
+  const [rovoPrompt, setRovoPrompt] = useState('');
+
+  const loadOverview = async (proj?: string): Promise<void> => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await invokeHub<HubOverviewResponse>('getHubOverview', {
+        projectKey: proj || undefined,
+      });
+      setData(res);
+      if (res.specs.length > 0 && !selectedPageId) {
+        setSelectedPageId(res.specs[0].pageId);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to load Architect Hub data.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    rovo
+      .isEnabled()
+      .then(setRovoAvailable)
+      .catch(() => setRovoAvailable(false));
+
+    view
+      .getContext()
+      .then((ctx) => {
+        const ext = ctx?.extension as { project?: { key?: string } } | undefined;
+        const projKey = ext?.project?.key?.toUpperCase() ?? null;
+        if (projKey) {
+          setLockedProject(projKey);
+          setProjectFilter(projKey);
+          void loadOverview(projKey);
+        } else {
+          void loadOverview('');
+        }
+      })
+      .catch(() => {
+        void loadOverview('');
+      });
+  }, []);
+
+  const handleProjectChange = (nextProject: string): void => {
+    setProjectFilter(nextProject);
+    setSelectedPageId(null);
+    void loadOverview(nextProject);
+  };
+
+  const handleOpenTicket = (issueKey: string): void => {
+    void router.open(`/browse/${issueKey}`);
+  };
+
+  const handleOpenExternal = (url: string): void => {
+    if (url) {
+      void router.open(url);
+    }
+  };
+
+  const handleResyncTicket = async (issueKey: string): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await invokeHub<HubOverviewResponse>('resyncTicket', {
+        issueKey,
+        projectKey: projectFilter || undefined,
+      });
+      setData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Failed to re-scan ${issueKey}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResyncSpecTickets = async (pageId: string): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await invokeHub<HubOverviewResponse>('resyncSpecTickets', {
+        pageId,
+        projectKey: projectFilter || undefined,
+      });
+      setData(res);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to re-sync affected tickets.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRovoAsk = async (): Promise<void> => {
+    const prompt =
+      rovoPrompt.trim() ||
+      `Review active ADR conflicts and spec compliance across ${
+        projectFilter || 'our Jira projects'
+      }.`;
+    try {
+      await rovo.open({
+        type: 'forge',
+        agentKey: 'specguard-rovo-agent',
+        agentName: 'SpecGuard Architect',
+        prompt,
+      });
+      setRovoPrompt('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to launch Rovo Chat.');
+    }
+  };
+
+  const filteredSpecs = (data?.specs ?? []).filter((s) => {
+    if (docTypeFilter !== 'ALL' && s.docType !== docTypeFilter) return false;
+    if (healthFilter === 'CONFLICT' && s.conflictTicketKeys.length === 0) return false;
+    if (healthFilter === 'DRIFT' && !s.hasDrift) return false;
+    return true;
+  });
+
+  const filteredTickets = (data?.tickets ?? []).filter((t) => {
+    if (healthFilter === 'CONFLICT' && t.activeConflictCount === 0) return false;
+    if (healthFilter === 'DRIFT' && t.driftCount === 0) return false;
+    return true;
+  });
+
+  const selectedSpec =
+    filteredSpecs.find((s) => s.pageId === selectedPageId) ?? filteredSpecs[0] ?? null;
+
+  return (
+    <div className="sg-page">
+      <header className="sg-header">
+        <div className="sg-title-group">
+          <ComplianceRing score={data?.complianceScore ?? 100} />
+          <div>
+            <h1 className="sg-title">
+              SpecGuard Architect Hub
+              {lockedProject ? ` · ${lockedProject}` : ''}
+            </h1>
+            <p className="sg-subtitle">
+              Live Confluence Spec ↔ Jira Ticket dependency graph, blast radius,
+              auditable waivers, and coding-agent verification.
+            </p>
+          </div>
+        </div>
+
+        <div className="sg-controls">
+          {!lockedProject && (
+            <select
+              className="sg-select"
+              value={projectFilter}
+              onChange={(e) => handleProjectChange(e.target.value)}
+            >
+              <option value="">All Projects</option>
+              {(data?.projects ?? []).map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {rovoAvailable && (
+            <>
+              <input
+                className="sg-input"
+                type="text"
+                placeholder="Ask SpecGuard Architect in Rovo..."
+                value={rovoPrompt}
+                onChange={(e) => setRovoPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleRovoAsk();
+                }}
+              />
+              <button
+                className="sg-btn sg-btn-primary"
+                type="button"
+                onClick={() => void handleRovoAsk()}
+              >
+                Ask Rovo
+              </button>
+            </>
+          )}
+
+          <button
+            className="sg-btn"
+            type="button"
+            disabled={loading || busy}
+            onClick={() => void loadOverview(projectFilter)}
+          >
+            {loading ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </div>
+      </header>
+
+      {error && <div className="sg-banner sg-banner-error">{error}</div>}
+
+      <section className="sg-kpi-grid">
+        <div className="sg-kpi-card">
+          <div className="sg-kpi-label">Governed Specs</div>
+          <div className="sg-kpi-value">{data?.totals.specs ?? 0}</div>
+        </div>
+        <div className="sg-kpi-card">
+          <div className="sg-kpi-label">Tracked Tickets</div>
+          <div className="sg-kpi-value">{data?.totals.tickets ?? 0}</div>
+        </div>
+        <div className="sg-kpi-card">
+          <div className="sg-kpi-label">Active Conflicts</div>
+          <div
+            className={`sg-kpi-value ${
+              (data?.totals.conflicts ?? 0) > 0 ? 'sg-kpi-danger' : 'sg-kpi-success'
+            }`}
+          >
+            {data?.totals.conflicts ?? 0}
+          </div>
+        </div>
+        <div className="sg-kpi-card">
+          <div className="sg-kpi-label">Spec Drift</div>
+          <div
+            className={`sg-kpi-value ${
+              (data?.totals.driftSpecs ?? 0) > 0 ? 'sg-kpi-warning' : ''
+            }`}
+          >
+            {data?.totals.driftSpecs ?? 0}
+          </div>
+        </div>
+        <div className="sg-kpi-card">
+          <div className="sg-kpi-label">Audited Waivers</div>
+          <div className="sg-kpi-value">{data?.totals.waivers ?? 0}</div>
+        </div>
+        <div className="sg-kpi-card">
+          <div className="sg-kpi-label">Agent Verified</div>
+          <div className="sg-kpi-value sg-kpi-success">
+            {data?.totals.verifiedTickets ?? 0}
+          </div>
+        </div>
+      </section>
+
+      <nav className="sg-tabs">
+        <button
+          type="button"
+          className={`sg-tab ${tab === 'map' ? 'active' : ''}`}
+          onClick={() => setTab('map')}
+        >
+          Dependency Map
+          <span className="sg-tab-badge">{filteredSpecs.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`sg-tab ${tab === 'governance' ? 'active' : ''}`}
+          onClick={() => setTab('governance')}
+        >
+          Ticket Governance
+          <span className="sg-tab-badge">{filteredTickets.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`sg-tab ${tab === 'audit' ? 'active' : ''}`}
+          onClick={() => setTab('audit')}
+        >
+          Audit &amp; Waivers
+          <span className="sg-tab-badge">
+            {(data?.waivers.length ?? 0) + (data?.complianceReports.length ?? 0)}
+          </span>
+        </button>
+      </nav>
+
+      {tab === 'map' && (
+        <section className="sg-surface">
+          <div className="sg-filter-bar">
+            <div className="sg-chip-row">
+              {['ALL', 'ADR', 'BA_SPEC', 'ARCHITECTURE', 'SECURITY'].map((dt) => (
+                <button
+                  key={dt}
+                  type="button"
+                  className={`sg-chip ${docTypeFilter === dt ? 'active' : ''}`}
+                  onClick={() => setDocTypeFilter(dt)}
+                >
+                  {dt === 'ALL' ? 'All Types' : dt}
+                </button>
+              ))}
+            </div>
+            <div className="sg-chip-row">
+              {(['ALL', 'CONFLICT', 'DRIFT'] as HealthFilter[]).map((hf) => (
+                <button
+                  key={hf}
+                  type="button"
+                  className={`sg-chip ${healthFilter === hf ? 'active' : ''}`}
+                  onClick={() => setHealthFilter(hf)}
+                >
+                  {hf === 'ALL'
+                    ? 'All Health'
+                    : hf === 'CONFLICT'
+                      ? 'Conflicts Only'
+                      : 'Spec Drift Only'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="sg-map-layout">
+            <DependencyMap
+              specs={filteredSpecs}
+              tickets={filteredTickets}
+              selectedPageId={selectedSpec?.pageId ?? null}
+              onSelectSpec={(pageId) => setSelectedPageId(pageId)}
+              onOpenTicket={handleOpenTicket}
+            />
+
+            <aside className="sg-blast-panel">
+              {selectedSpec ? (
+                <>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <span className="sg-lozenge sg-loz-info">{selectedSpec.docType}</span>
+                    {selectedSpec.lifecycleStatus !== 'ACTIVE' && (
+                      <span className="sg-lozenge sg-loz-danger">
+                        {selectedSpec.lifecycleStatus}
+                      </span>
+                    )}
+                    {selectedSpec.hasDrift && (
+                      <span className="sg-lozenge sg-loz-warning">
+                        Drift v{selectedSpec.pageVersion} → v
+                        {selectedSpec.latestPageVersion}
+                      </span>
+                    )}
+                    <span className="sg-lozenge sg-loz-default">
+                      Blast Radius: {selectedSpec.blastRadiusScore}
+                    </span>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      className="sg-link"
+                      onClick={() => handleOpenExternal(selectedSpec.url)}
+                    >
+                      {selectedSpec.title}
+                    </button>
+                    <div className="sg-subtitle">
+                      Space {selectedSpec.spaceKey} · Page ID {selectedSpec.pageId}
+                    </div>
+                  </div>
+
+                  <div>
+                    <strong style={{ fontSize: 12 }}>
+                      Affected Tickets ({selectedSpec.affectedTicketKeys.length})
+                    </strong>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 6,
+                        marginTop: 6,
+                      }}
+                    >
+                      {selectedSpec.affectedTicketKeys.map((k) => {
+                        const isConf = selectedSpec.conflictTicketKeys.includes(k);
+                        return (
+                          <button
+                            key={k}
+                            type="button"
+                            className={`sg-lozenge ${
+                              isConf ? 'sg-loz-danger' : 'sg-loz-info'
+                            }`}
+                            style={{ border: 'none', cursor: 'pointer' }}
+                            onClick={() => handleOpenTicket(k)}
+                          >
+                            {k}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {selectedSpec.mustRules.length > 0 && (
+                    <div>
+                      <strong style={{ fontSize: 12 }}>MUST Rules</strong>
+                      <ul className="sg-rule-list">
+                        {selectedSpec.mustRules.slice(0, 3).map((r, i) => (
+                          <li key={i}>{r}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {selectedSpec.mustNotRules.length > 0 && (
+                    <div>
+                      <strong style={{ fontSize: 12 }}>MUST NOT Rules</strong>
+                      <ul className="sg-rule-list">
+                        {selectedSpec.mustNotRules.slice(0, 3).map((r, i) => (
+                          <li key={i}>{r}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="sg-btn sg-btn-primary"
+                    disabled={busy}
+                    onClick={() => void handleResyncSpecTickets(selectedSpec.pageId)}
+                  >
+                    {busy ? 'Re-syncing...' : 'Re-sync Affected Tickets'}
+                  </button>
+                </>
+              ) : (
+                <div className="sg-empty">
+                  <span>Select a spec node to inspect its Blast Radius.</span>
+                </div>
+              )}
+            </aside>
+          </div>
+        </section>
+      )}
+
+      {tab === 'governance' && (
+        <section className="sg-surface">
+          {filteredTickets.length === 0 ? (
+            <div className="sg-empty">
+              <strong>No tracked Jira tickets match this filter</strong>
+              <span>Open a Jira ticket or run 1-Click Full Demo Setup in Project Settings.</span>
+            </div>
+          ) : (
+            <table className="sg-table">
+              <thead>
+                <tr>
+                  <th>Ticket</th>
+                  <th>Project</th>
+                  <th>Specs</th>
+                  <th>Conflicts</th>
+                  <th>Drift</th>
+                  <th>Waivers</th>
+                  <th>Agent Verification</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredTickets.map((t) => (
+                  <tr key={t.issueKey}>
+                    <td>
+                      <button
+                        type="button"
+                        className="sg-link"
+                        onClick={() => handleOpenTicket(t.issueKey)}
+                      >
+                        {t.issueKey}
+                      </button>
+                    </td>
+                    <td>{t.projectKey}</td>
+                    <td>{t.linkedSpecCount}</td>
+                    <td>
+                      <span
+                        className={`sg-lozenge ${
+                          t.activeConflictCount > 0 ? 'sg-loz-danger' : 'sg-loz-success'
+                        }`}
+                      >
+                        {t.activeConflictCount > 0
+                          ? `${t.activeConflictCount} High`
+                          : 'None'}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        className={`sg-lozenge ${
+                          t.driftCount > 0 ? 'sg-loz-warning' : 'sg-loz-default'
+                        }`}
+                      >
+                        {t.driftCount > 0 ? `${t.driftCount} Stale` : 'Current'}
+                      </span>
+                    </td>
+                    <td>{t.waivedRuleCount}</td>
+                    <td>
+                      <span
+                        className={`sg-lozenge ${
+                          t.complianceStatus === 'PASSED'
+                            ? 'sg-loz-success'
+                            : t.complianceStatus === 'FAILED'
+                              ? 'sg-loz-danger'
+                              : t.complianceStatus === 'PARTIAL'
+                                ? 'sg-loz-warning'
+                                : 'sg-loz-default'
+                        }`}
+                      >
+                        {t.complianceStatus}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="sg-btn"
+                        disabled={busy}
+                        onClick={() => void handleResyncTicket(t.issueKey)}
+                      >
+                        Re-scan
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
+
+      {tab === 'audit' && (
+        <section className="sg-audit-grid">
+          <div className="sg-surface">
+            <h3 style={{ marginTop: 0 }}>
+              Auditable Rule Waivers ({data?.waivers.length ?? 0})
+            </h3>
+            {(data?.waivers.length ?? 0) === 0 ? (
+              <div className="sg-empty">
+                <span>No rule waivers recorded yet.</span>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {data?.waivers.map((w, idx) => (
+                  <div key={`${w.issueKey}-${w.pageId}-${idx}`} className="sg-audit-item">
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="sg-link"
+                        onClick={() => handleOpenTicket(w.issueKey)}
+                      >
+                        {w.issueKey}
+                      </button>
+                      <span className="sg-lozenge sg-loz-warning">{w.ruleType} WAIVED</span>
+                    </div>
+                    <strong style={{ fontSize: 12.5 }}>{w.docTitle}</strong>
+                    <span style={{ fontSize: 12.5 }}>{w.ruleText}</span>
+                    <span className="sg-subtitle">
+                      By {w.waivedBy} · {w.waivedAt.slice(0, 10)} · Reason: &ldquo;
+                      {w.reason}&rdquo;
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="sg-surface">
+            <h3 style={{ marginTop: 0 }}>
+              Agent Compliance Reports ({data?.complianceReports.length ?? 0})
+            </h3>
+            {(data?.complianceReports.length ?? 0) === 0 ? (
+              <div className="sg-empty">
+                <span>
+                  No coding-agent reports submitted yet via{' '}
+                  <code>submit-compliance-report</code>.
+                </span>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {data?.complianceReports.map((r, idx) => (
+                  <div key={`${r.issueKey}-${idx}`} className="sg-audit-item">
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="sg-link"
+                        onClick={() => handleOpenTicket(r.issueKey)}
+                      >
+                        {r.issueKey}
+                      </button>
+                      <span
+                        className={`sg-lozenge ${
+                          r.overallStatus === 'PASSED'
+                            ? 'sg-loz-success'
+                            : r.overallStatus === 'FAILED'
+                              ? 'sg-loz-danger'
+                              : 'sg-loz-warning'
+                        }`}
+                      >
+                        {r.overallStatus}
+                      </span>
+                    </div>
+                    <span style={{ fontSize: 12.5 }}>
+                      <strong>{r.agentName}</strong> · {r.passCount} pass, {r.failCount}{' '}
+                      fail, {r.waivedCount} waived
+                    </span>
+                    <span style={{ fontSize: 12.5 }}>{r.summary}</span>
+                    <span className="sg-subtitle">{r.submittedAt.slice(0, 10)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

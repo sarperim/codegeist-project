@@ -30,12 +30,14 @@
 ```mermaid
 flowchart TB
     subgraph Confluence["Confluence Cloud"]
-        CFPages["ADR / BA / Architecture Pages\n(Labels: adr, ba-spec, architecture,\ndeprecated, superseded)"]
+        CFPages["ADR / RFC / PRD / Security Pages\n(Labels: adr, rfc, prd, ba-spec,\narchitecture, design-doc, security-policy)"]
+        CFMacro["Confluence Live Status Macro\n(Governed Tickets & Blast Radius)"]
+        CFEvents["Confluence Page Events\n(avi:confluence:updated:page)"]
     end
 
     subgraph Jira["Jira Cloud"]
         JiraEvents["Jira Lifecycle Events\n(created / updated)"]
-        JiraUI["Jira Issue View & Project Settings"]
+        JiraUI["Jira Issue Panel, Project Settings\n& SpecGuard Architect Hub"]
         JiraData["Native Issue Data\n• Remote Links (globalId)\n• Agent Context Custom Field\n• Managed Comment (Fallback)"]
     end
 
@@ -46,21 +48,22 @@ flowchart TB
 
     subgraph ForgeApp["SpecGuard Forge App (Node.js TypeScript · Runs on Atlassian)"]
         subgraph EntryPoints["Entry Points"]
-            Trigger["triggers/issueTrigger.ts"]
-            PanelRes["resolvers/panelResolver.ts"]
-            SettingsRes["resolvers/settingsResolver.ts"]
+            Trigger["triggers/issueTrigger.ts\n& confluenceTrigger.ts"]
+            PanelRes["resolvers/panelResolver.ts\n& settingsResolver.ts"]
+            HubRes["resolvers/hubResolver.ts\n& macroResolver.ts"]
             RovoHandlers["rovo/actions.ts\n(Rovo Agent + rovo:mcp)"]
         end
 
-        subgraph Frontend["Forge UI Kit (@forge/react)"]
-            IssuePanel["frontend/issue-panel"]
-            SettingsPage["frontend/project-settings"]
+        subgraph Frontend["Forge UI Kit & Atlassian Design System Custom UI"]
+            IssuePanel["frontend/issue-panel\n& project-settings (UI Kit)"]
+            ConfMacroUI["frontend/confluence-macro\n(Native UI Kit)"]
+            ArchitectHub["static/architect-hub\n(Custom UI · --ds-* Tokens)"]
         end
 
         subgraph RovoAssets["Rovo Definitions"]
             AgentDef["rovo:agent (SpecGuard Architect)"]
             SkillDef["rovo:skill (adr-compliance-audit/SKILL.md)"]
-            McpDef["rovo:mcp (3 MCP Tools)"]
+            McpDef["rovo:mcp (4 MCP Tools + Telemetry)"]
         end
 
         subgraph CoreServices["Shared Backend Services"]
@@ -68,28 +71,31 @@ flowchart TB
             ScoreSvc["scoringService.ts\n(BM25 Relevance + Rule/Lifecycle Parser)"]
             ConflictSvc["conflictService.ts\n(Supersede & Contradiction Detector)"]
             MergeSvc["mergeService.ts\n(Override Precedence & Loop Guard)"]
+            HubSvc["hubService.ts\n(Dependency Graph, Blast Radius & Audits)"]
             SyncSvc["jiraSyncService.ts\n(Remote Links + Field/Comment Sync)"]
-            KvsSvc["kvsService.ts\n(@forge/kvs Persistence)"]
+            KvsSvc["kvsService.ts\n(@forge/kvs Persistence + Query)"]
         end
 
         KVS[("@forge/kvs")]
     end
 
     subgraph ExternalDev["Developer Environment"]
-        CodingAgent["Coding Agent\n(Claude Code / Cursor)"]
+        CodingAgent["Coding Agent\n(Claude Code / Cursor / Gemini)"]
     end
 
-    JiraEvents --> Trigger
-    JiraUI --- IssuePanel & SettingsPage
+    JiraEvents & CFEvents --> Trigger
+    JiraUI --- IssuePanel & ArchitectHub
+    CFMacro --- ConfMacroUI
     IssuePanel --> PanelRes
-    SettingsPage --> SettingsRes
+    ArchitectHub --> HubRes
+    ConfMacroUI --> HubRes
     RovoChat --- AgentDef
     AgentDef --- SkillDef
     AgentDef --> RovoHandlers
     AtlassianMCP --- McpDef
     McpDef --> RovoHandlers
 
-    Trigger & PanelRes & SettingsRes & RovoHandlers --> CoreServices
+    Trigger & PanelRes & HubRes & RovoHandlers --> CoreServices
     ConfSvc <--> CFPages
     SyncSvc <--> JiraData
     KvsSvc <--> KVS
@@ -103,16 +109,20 @@ flowchart TB
 | Component | Path | Primary Responsibility |
 | --- | --- | --- |
 | **Issue Trigger** | `src/backend/triggers/issueTrigger.ts` | Listens to `avi:jira:created:issue` and `avi:jira:updated:issue`; enforces `sourceHash` loop guard; runs Layer 1 auto-link & sync. |
-| **Panel Resolver** | `src/backend/resolvers/panelResolver.ts` | Serves `jira:issuePanel`: loads issue state, runs manual Re-scan, handles Remove (deny-list), Search & Pin, and Force Sync. |
-| **Settings Resolver** | `src/backend/resolvers/settingsResolver.ts` | Serves `jira:projectSettingsPage`: loads/saves project settings, lists Confluence spaces, lists Jira text fields, creates `Agent Context` field in 1 click. |
-| **Rovo & MCP Handlers** | `src/backend/rovo/actions.ts` | Implements Forge `action` handlers backing both `rovo:agent` (`find-candidate-specs`, `get-issue-spec-state`, `save-issue-guardrails`) and `rovo:mcp` (`get-issue-guardrails`, `search-architecture-specs`, `get-compliance-checklist`). |
-| **Confluence Service** | `src/backend/services/confluenceService.ts` | Executes space/label-scoped CQL queries, fetches page bodies (storage/ADF), strips markup into clean structured sections & metadata. |
-| **Scoring & Rule Engine** | `src/backend/services/scoringService.ts` | Deterministic BM25/weighted keyword relevance scorer (`0–100`), lifecycle status parser (`ACTIVE`/`DEPRECATED`/`SUPERSEDED`/`DRAFT`), and `MUST`/`MUST NOT` + checklist extractor. |
-| **Conflict Service** | `src/backend/services/conflictService.ts` | Detects superseded-doc links and heuristic `MUST` vs `MUST NOT` contradictions; merges with Rovo semantic conflict findings. |
+| **Confluence Trigger** | `src/backend/triggers/confluenceTrigger.ts` | Listens to `avi:confluence:updated:page`; proactively flags `latestPageVersion` Spec Drift on affected Jira tickets in KVS. |
+| **Panel Resolver** | `src/backend/resolvers/panelResolver.ts` | Serves `jira:issuePanel`: loads issue state, runs manual Re-scan, handles Remove (deny-list), Search & Pin, auditable rule waivers, custom rules, and conflict resolution. |
+| **Settings Resolver** | `src/backend/resolvers/settingsResolver.ts` | Serves `jira:projectSettingsPage`: loads/saves project settings & team terminology presets, lists Confluence spaces, creates `Agent Context` field, and runs 1-Click Full Demo Setup. |
+| **Hub & Macro Resolvers** | `src/backend/resolvers/hubResolver.ts`, `macroResolver.ts` | Serve `jira:globalPage`, `jira:projectPage`, and Confluence `macro`: aggregate cross-ticket Dependency Map, Blast Radius, Compliance Ring, Waivers, and Compliance Reports. |
+| **Rovo & MCP Handlers** | `src/backend/rovo/actions.ts` | Implements Forge `action` handlers backing `rovo:agent` and `rovo:mcp` (`get-issue-guardrails` with token telemetry, `search-architecture-specs`, `get-compliance-checklist`, `submit-compliance-report`). |
+| **Confluence Service** | `src/backend/services/confluenceService.ts` | Executes space/label-scoped CQL queries, fetches page bodies (v2 API), strips markup into clean structured sections & metadata. |
+| **Scoring & Rule Engine** | `src/backend/services/scoringService.ts` | Deterministic BM25/weighted keyword relevance scorer (`0–100`), multi-terminology classifier (`ADR`/`RFC`/`PRD`/`BA_SPEC`/`SECURITY`), lifecycle parser, and `MUST`/`MUST NOT` extractor. |
+| **Conflict Service** | `src/backend/services/conflictService.ts` | Detects superseded-doc links and heuristic `MUST` vs `MUST NOT` contradictions with exact `conflictingRuleKeys`; merges with Rovo semantic conflict findings. |
 | **Merge Service** | `src/backend/services/mergeService.ts` | Deterministic merge engine enforcing human override precedence (`MANUAL_PIN` > `removedPageIds` > `ROVO_AUDIT` > `AUTO_CQL`) and computing `sourceHash`. |
+| **Hub Aggregation Service** | `src/backend/services/hubService.ts` | Pure aggregator building the Architect Hub overview (`complianceScore`, Blast Radius, Dependency Map edges, Waiver & Compliance audit logs) and Confluence Macro status. |
 | **Jira Sync Service** | `src/backend/services/jiraSyncService.ts` | Idempotently reconciles Jira Remote Links (`globalId`), writes `Agent Context` custom field (handling Jira REST v3 ADF/text format), and maintains managed comment fallback. |
-| **KVS Service** | `src/backend/services/kvsService.ts` | Typed CRUD wrapper around `@forge/kvs` with defaults, schema validation, and payload size hygiene. |
-| **Markdown Formatter** | `src/shared/formatting.ts` | Pure function rendering `IssueSpecState` into the deterministic `<!-- SPECGUARD:MANAGED:v1 -->` Markdown contract. |
+| **KVS Service** | `src/backend/services/kvsService.ts` | Typed CRUD & prefix-query (`listAllIssueStates`) wrapper around `@forge/kvs` with defaults, schema validation, and payload size hygiene. |
+| **Markdown Formatter** | `src/shared/formatting.ts` | Pure function rendering `IssueSpecState` into the deterministic `<!-- SPECGUARD:MANAGED:v1 -->` Markdown contract (including `[CONFLICT]` markers, auditable waivers, and compliance reports). |
+| **Architect Hub UI** | `static/architect-hub/` | Locally bundled Vite + React + TypeScript Custom UI using Atlassian Design System `--ds-*` theme tokens (`view.theme.enable()`) for the SVG Dependency Map, Blast Radius, Ticket Governance, and Audit & Waivers Log. |
 
 ---
 

@@ -5,8 +5,31 @@ app:
   description: Links Confluence ADRs & BA specs to Jira issues, detects conflicts,
     and exposes structured coding-agent guardrails via Rovo and MCP.
   id: ari:cloud:ecosystem::app/287a1a84-bf5e-4270-a482-bfdb508bed49
+  rovo:
+    tag: specgrd
+    description: Links Confluence ADRs/PRDs to Jira, visualizes blast radius, and enforces guardrails via MCP.
+    keywords:
+      - architecture
+      - adr
+      - guardrails
+      - mcp
+      - compliance
 
 modules:
+  jira:globalPage:
+    - key: specguard-hub
+      resource: architect-hub-ui
+      resolver:
+        function: hub-resolver
+      title: SpecGuard Hub
+
+  jira:projectPage:
+    - key: specguard-project-hub
+      resource: architect-hub-ui
+      resolver:
+        function: hub-resolver
+      title: SpecGuard Hub
+
   jira:issuePanel:
     - key: specguard-issue-panel
       resource: issue-panel-ui
@@ -24,12 +47,25 @@ modules:
         function: settings-resolver
       title: SpecGuard Settings
 
+  macro:
+    - key: specguard-live-status
+      resource: confluence-macro-ui
+      render: native
+      resolver:
+        function: macro-resolver
+      title: SpecGuard Live Status
+      description: Displays Jira tickets governed by this Confluence spec and live conflict/drift status.
+
   trigger:
     - key: specguard-issue-trigger
       function: issue-trigger-fn
       events:
         - avi:jira:created:issue
         - avi:jira:updated:issue
+    - key: specguard-confluence-trigger
+      function: confluence-trigger-fn
+      events:
+        - avi:confluence:updated:page
 
   rovo:agent:
     - key: specguard-rovo-agent
@@ -192,8 +228,14 @@ modules:
       handler: backend/index.panelHandler
     - key: settings-resolver
       handler: backend/index.settingsHandler
+    - key: hub-resolver
+      handler: backend/index.hubHandler
+    - key: macro-resolver
+      handler: backend/index.macroHandler
     - key: issue-trigger-fn
       handler: backend/index.issueTriggerHandler
+    - key: confluence-trigger-fn
+      handler: backend/index.confluenceTriggerHandler
     - key: rovo-find-specs
       handler: backend/index.rovoFindSpecs
     - key: rovo-get-state
@@ -214,6 +256,10 @@ resources:
     path: src/frontend/issue-panel/index.tsx
   - key: project-settings-ui
     path: src/frontend/project-settings/index.tsx
+  - key: confluence-macro-ui
+    path: src/frontend/confluence-macro/index.tsx
+  - key: architect-hub-ui
+    path: static/architect-hub/dist
 
 permissions:
   scopes:
@@ -228,6 +274,7 @@ permissions:
     - read:content:confluence
     - read:space:confluence
     - read:confluence-space.summary
+    - read:confluence-content.summary
     - read:confluence-content.all
     - search:confluence
     - write:confluence-content

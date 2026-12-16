@@ -7,6 +7,7 @@
     "check:policy": "node scripts/check-policy.mjs",
     "typecheck": "node scripts/run-if-present.mjs forge-app typecheck",
     "test": "node scripts/run-if-present.mjs forge-app test",
+    "build:hub": "npm --prefix forge-app/static/architect-hub run typecheck && npm --prefix forge-app/static/architect-hub run build",
     "check": "npm run check:policy && npm run typecheck && npm run test"
   }
 }
