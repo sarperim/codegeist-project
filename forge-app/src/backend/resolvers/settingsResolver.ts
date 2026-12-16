@@ -3,11 +3,17 @@ import type {
   CreateFieldResponse,
   ProjectSettings,
   SeedDemoDocsResponse,
+  SeedDemoTicketsResponse,
   SettingsPageDataResponse,
 } from '../../shared/types';
 import { listSpaces, seedDemoPages } from '../services/confluenceService';
-import { createAgentContextField, listTextFields } from '../services/jiraApiService';
-import { getProjectSettings, saveProjectSettings } from '../services/kvsService';
+import {
+  createAgentContextField,
+  listTextFields,
+  seedDemoJiraTickets,
+} from '../services/jiraApiService';
+import { getIssueState, getProjectSettings, saveProjectSettings } from '../services/kvsService';
+import { scanIssue } from '../services/specOrchestrator';
 
 const resolver = new Resolver();
 
@@ -80,6 +86,47 @@ resolver.define('seedDemoDocs', async (req): Promise<SeedDemoDocsResponse> => {
     created,
     skipped,
     settings,
+  };
+});
+
+resolver.define('seedDemoTickets', async (req): Promise<SeedDemoTicketsResponse> => {
+  const { projectKey } = (req.payload ?? {}) as { projectKey?: string };
+  if (!projectKey) {
+    throw new Error('projectKey is required');
+  }
+
+  const normalizedProjectKey = projectKey.trim().toUpperCase();
+  const { created, skipped } = await seedDemoJiraTickets(normalizedProjectKey);
+
+  for (const ticket of created) {
+    try {
+      await scanIssue(ticket.key, normalizedProjectKey, {
+        force: true,
+        useUserContext: false,
+      });
+    } catch (err) {
+      console.warn(`Initial scan for demo ticket ${ticket.key} failed:`, err);
+    }
+  }
+
+  for (const ticket of skipped) {
+    try {
+      const existingState = await getIssueState(ticket.key);
+      if (!existingState) {
+        await scanIssue(ticket.key, normalizedProjectKey, {
+          force: true,
+          useUserContext: false,
+        });
+      }
+    } catch (err) {
+      console.warn(`Backfill scan for skipped demo ticket ${ticket.key} failed:`, err);
+    }
+  }
+
+  return {
+    projectKey: normalizedProjectKey,
+    created,
+    skipped,
   };
 });
 

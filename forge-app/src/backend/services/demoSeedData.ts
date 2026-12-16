@@ -4,6 +4,13 @@ export interface DemoSeedPage {
   storageHtml: string;
 }
 
+export interface DemoSeedTicket {
+  summary: string;
+  labels: string[];
+  descriptionMarkdown: string;
+  scenario: string;
+}
+
 export const DEMO_SEED_PAGES: DemoSeedPage[] = [
   {
     title: 'ADR-001: Legacy Prisma ORM Usage',
@@ -95,5 +102,37 @@ export const DEMO_SEED_PAGES: DemoSeedPage[] = [
         <li><strong>MUST NOT:</strong> Expose new REST endpoints on the public API gateway.</li>
       </ul>
     `.trim(),
+  },
+];
+
+export const DEMO_SEED_TICKETS: DemoSeedTicket[] = [
+  {
+    summary: 'Process billing subscription cancellation webhooks with audit trail',
+    labels: ['billing', 'subscriptions', 'webhook'],
+    scenario: 'Multi-spec auto-link & MCP guardrails (ADR-002, ADR-003, BA-004)',
+    descriptionMarkdown: `Process incoming billing provider subscription cancellation webhook deliveries in PostgreSQL.
+
+- Verify HMAC-SHA256 signatures and handle duplicate retries with idempotency keys.
+- Update subscription status and write an immutable cancellation audit event via PostgreSQL Drizzle repositories.
+- Return RFC 7807 problem+json responses for invalid deliveries.`,
+  },
+  {
+    summary: 'Expose public REST webhook gateway endpoint for GraphQL billing clients',
+    labels: ['api-gateway', 'webhook', 'graphql', 'rest'],
+    scenario: 'Live HIGH conflict highlighting (ADR-003 REST vs ADR-006 GraphQL)',
+    descriptionMarkdown: `Expose a new public external REST POST webhook endpoint under \`/webhooks/billing\` on the public API gateway alongside GraphQL mutations and queries on \`/graphql\`.
+
+- Incoming provider webhooks must verify \`X-Signature-256\` HMAC-SHA256 headers and enforce \`X-Idempotency-Key\` deduplication.
+- Confirm whether external webhook endpoints are exempt from the GraphQL-only public API gateway standard.
+- Return RFC 7807 \`application/problem+json\` error responses on 4xx/5xx failures.`,
+  },
+  {
+    summary: 'Migrate legacy Prisma Client subscription queries to PostgreSQL Drizzle repositories',
+    labels: ['database', 'prisma', 'drizzle', 'migration'],
+    scenario: 'Superseded ADR warning & 1-click dismiss (ADR-001 -> ADR-002)',
+    descriptionMarkdown: `Refactor legacy Prisma Client PostgreSQL queries inside subscription and billing HTTP route handlers to use typed Drizzle ORM repository modules under \`src/db/repositories/\`.
+
+- Remove \`@prisma/client\` imports and raw SQL queries from HTTP controllers.
+- Ensure all subscription, webhook, and audit table operations use parameterized Drizzle query builders.`,
   },
 ];
