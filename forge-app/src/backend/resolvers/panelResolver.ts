@@ -16,6 +16,7 @@ import {
   enrichStaleVersions,
   pinIssueDoc,
   removeIssueDoc,
+  resolveIssueConflict,
   scanIssue,
   toggleCustomIssueRule,
   toggleIssueRule,
@@ -219,6 +220,21 @@ resolver.define('deleteCustomRule', async (req): Promise<PanelStateResponse> => 
   }
 
   const state = await deleteCustomIssueRule(issueKey, projectKey, ruleId);
+  const settings = await getProjectSettings(state.projectKey);
+  return buildPanelResponse(state, settings);
+});
+
+resolver.define('resolveConflict', async (req): Promise<PanelStateResponse> => {
+  const { issueKey, projectKey, conflictId } = (req.payload ?? {}) as {
+    issueKey?: string;
+    projectKey?: string;
+    conflictId?: string;
+  };
+  if (!issueKey || !conflictId) {
+    throw new Error('issueKey and conflictId are required');
+  }
+
+  const state = await resolveIssueConflict(issueKey, projectKey, conflictId);
   const settings = await getProjectSettings(state.projectKey);
   return buildPanelResponse(state, settings);
 });

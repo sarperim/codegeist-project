@@ -1,6 +1,10 @@
 import { MANAGED_COMMENT_HTML_MARKER } from './constants';
-import { getEffectiveDocRules } from './rules';
-import type { IssueSpecState, MatchedDocResult } from './types';
+import {
+  getConflictingRuleMapForDoc,
+  getEffectiveDocRules,
+  makeRuleKey,
+} from './rules';
+import type { ConflictAlert, IssueSpecState, MatchedDocResult } from './types';
 
 export interface AdfNode {
   type: string;
@@ -19,18 +23,26 @@ export interface AdfDocument {
 function formatSpecEntry(
   doc: MatchedDocResult,
   index: number,
-  disabledRules?: Record<string, string[]>
+  disabledRules?: Record<string, string[]>,
+  conflicts: ConflictAlert[] = []
 ): string[] {
   const effective = getEffectiveDocRules(doc, disabledRules);
+  const conflictedMap = getConflictingRuleMapForDoc(doc, conflicts, disabledRules);
   const lines: string[] = [
     `${index + 1}. **[${doc.title}]** | Type: \`${doc.docType}\` | Status: \`${doc.lifecycleStatus}\` | Confidence: \`${doc.confidence}%\` | Confluence Page ID: \`${doc.pageId}\``,
   ];
 
   for (const rule of effective.activeMust) {
-    lines.push(`   - **MUST:** ${rule}`);
+    const prefix = conflictedMap.has(makeRuleKey('MUST', rule))
+      ? '**[CONFLICT]** '
+      : '';
+    lines.push(`   - **MUST:** ${prefix}${rule}`);
   }
   for (const rule of effective.activeMustNot) {
-    lines.push(`   - **MUST NOT:** ${rule}`);
+    const prefix = conflictedMap.has(makeRuleKey('MUST_NOT', rule))
+      ? '**[CONFLICT]** '
+      : '';
+    lines.push(`   - **MUST NOT:** ${prefix}${rule}`);
   }
   if (effective.activeMust.length === 0 && effective.activeMustNot.length === 0 && doc.rationale) {
     lines.push(`   - **Context:** ${doc.rationale}`);
@@ -77,7 +89,7 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
     lines.push('- *(No active ADR or BA specifications currently linked to this issue.)*');
   } else {
     activeDocs.forEach((doc, idx) => {
-      lines.push(...formatSpecEntry(doc, idx, state.disabledRules));
+      lines.push(...formatSpecEntry(doc, idx, state.disabledRules, state.conflicts));
     });
   }
 

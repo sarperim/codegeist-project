@@ -121,6 +121,29 @@ describe('formatAgentContextMarkdown', () => {
     expect(md).toContain('[STALE SPEC]');
     expect(md).toContain('`v1` -> `v3`');
   });
+
+  it('marks conflicted active rules with **[CONFLICT]** in Agent Context', () => {
+    const state = buildBaseState();
+    state.docs[0].mustRules = [
+      'Serve all public APIs over GraphQL.',
+      'Use Drizzle ORM repositories in src/db/repositories/.',
+    ];
+    state.conflicts = [
+      {
+        id: 'rovo-1',
+        severity: 'HIGH',
+        pageIds: ['12345678', '99999999'],
+        summary: 'GraphQL vs REST conflict.',
+        recommendation: 'Pick one protocol.',
+        detectedBy: 'ROVO',
+      },
+    ];
+
+    const md = formatAgentContextMarkdown(state);
+    expect(md).toContain('**MUST:** **[CONFLICT]** Serve all public APIs over GraphQL.');
+    expect(md).toContain('**MUST:** Use Drizzle ORM repositories in src/db/repositories/.');
+    expect(md).not.toContain('**[CONFLICT]** Use Drizzle ORM');
+  });
 });
 
 describe('markdownToAdf', () => {

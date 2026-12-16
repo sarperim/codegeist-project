@@ -1,4 +1,4 @@
-import { getEffectiveDocRules } from '../../shared/rules';
+import { getEffectiveDocRules, makeRuleKey } from '../../shared/rules';
 import type { ConflictAlert, MatchedDocResult } from '../../shared/types';
 
 const POLARITY_TERMS = [
@@ -32,20 +32,38 @@ function extractTerms(rules: string[]): Set<string> {
   return found;
 }
 
+function collectMatchingRuleKeys(
+  rules: string[],
+  ruleType: 'MUST' | 'MUST_NOT',
+  terms: string[]
+): string[] {
+  const keys: string[] = [];
+  for (const rule of rules) {
+    if (
+      terms.some((term) => new RegExp(`\\b${escapeRegex(term)}\\b`, 'i').test(rule))
+    ) {
+      keys.push(makeRuleKey(ruleType, rule));
+    }
+  }
+  return keys;
+}
+
 /**
  * Two-tier conflict detector:
  * 1. Flags DEPRECATED / SUPERSEDED linked docs.
  * 2. Detects heuristic MUST vs MUST NOT polarity contradictions across ACTIVE docs.
- * 3. Preserves valid Rovo-detected semantic conflicts whose pages remain linked.
+ * 3. Preserves valid Rovo-detected semantic conflicts whose pages remain linked (unless resolved).
  */
 export function detectConflicts(
   docs: MatchedDocResult[],
   existingRovoConflicts: ConflictAlert[] = [],
-  disabledRules?: Record<string, string[]>
+  disabledRules?: Record<string, string[]>,
+  resolvedConflictIds?: string[]
 ): ConflictAlert[] {
   const alerts: ConflictAlert[] = [];
   const seenIds = new Set<string>();
   const linkedPageIds = new Set(docs.map((d) => d.pageId));
+  const resolvedSet = new Set(resolvedConflictIds ?? []);
 
   // 1. Lifecycle warnings for Deprecated / Superseded docs
   for (const doc of docs) {
@@ -81,24 +99,38 @@ export function detectConflicts(
       const bMust = extractTerms(effB.activeMust);
       const bMustNot = extractTerms(effB.activeMustNot);
 
-      const clashes: string[] = [];
+      const clashesAB: string[] = [];
       for (const term of aMust) {
         if (bMustNot.has(term)) {
-          clashes.push(term);
+          clashesAB.push(term);
         }
       }
+      const clashesBA: string[] = [];
       for (const term of bMust) {
         if (aMustNot.has(term)) {
-          clashes.push(term);
+          clashesBA.push(term);
         }
       }
 
+      const clashes = [...clashesAB, ...clashesBA];
       if (clashes.length > 0) {
         const pair = [docA.pageId, docB.pageId].sort();
         const id = `heuristic:${pair.join(':')}`;
         if (!seenIds.has(id)) {
           seenIds.add(id);
           const uniqueTerms = Array.from(new Set(clashes)).join(', ');
+          const keysA = Array.from(
+            new Set([
+              ...collectMatchingRuleKeys(effA.activeMust, 'MUST', clashesAB),
+              ...collectMatchingRuleKeys(effA.activeMustNot, 'MUST_NOT', clashesBA),
+            ])
+          );
+          const keysB = Array.from(
+            new Set([
+              ...collectMatchingRuleKeys(effB.activeMust, 'MUST', clashesBA),
+              ...collectMatchingRuleKeys(effB.activeMustNot, 'MUST_NOT', clashesAB),
+            ])
+          );
           alerts.push({
             id,
             severity: 'HIGH',
@@ -107,16 +139,21 @@ export function detectConflicts(
             recommendation:
               'Pause implementation and ask a tech lead/architect to clarify which ADR takes precedence for this ticket.',
             detectedBy: 'HEURISTIC',
+            conflictingRuleKeys: {
+              [docA.pageId]: keysA,
+              [docB.pageId]: keysB,
+            },
           });
         }
       }
     }
   }
 
-  // 3. Preserve Rovo semantic conflicts if their referenced pages are still linked
+  // 3. Preserve Rovo semantic conflicts if their referenced pages are still linked and not resolved
   for (const rovoAlert of existingRovoConflicts) {
     if (
       rovoAlert.detectedBy === 'ROVO' &&
+      !resolvedSet.has(rovoAlert.id) &&
       rovoAlert.pageIds.every((pid) => linkedPageIds.has(pid)) &&
       !seenIds.has(rovoAlert.id)
     ) {

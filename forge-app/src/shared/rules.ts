@@ -1,4 +1,71 @@
-import type { MatchedDocResult } from './types';
+import type { ConflictAlert, MatchedDocResult } from './types';
+
+export const CONFLICT_TECH_TERMS = [
+  'rest',
+  'graphql',
+  'grpc',
+  'soap',
+  'prisma',
+  'drizzle',
+  'raw sql',
+  'jwt',
+  'session',
+  'mongodb',
+  'postgresql',
+  'hard-delete',
+  'soft-delete',
+  'pii',
+  'orm',
+  'nosql',
+  'oauth',
+  'cookie',
+  'redis',
+  'kafka',
+  'sqs',
+  'rabbitmq',
+] as const;
+
+const CONFLICT_STOPWORDS = new Set([
+  'this',
+  'that',
+  'with',
+  'from',
+  'have',
+  'must',
+  'should',
+  'conflict',
+  'conflicting',
+  'please',
+  'confirm',
+  'before',
+  'proceeding',
+  'between',
+  'rules',
+  'rule',
+  'spec',
+  'specs',
+  'page',
+  'pages',
+  'ticket',
+  'issue',
+  'only',
+  'explicitly',
+  'requires',
+  'mandates',
+]);
+
+function escapeRegex(value: string): string {
+  return value.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+}
+
+function matchesWholeTerm(text: string, term: string): boolean {
+  return new RegExp(`\\b${escapeRegex(term)}\\b`, 'i').test(text);
+}
+
+function extractSignificantWords(text: string): Set<string> {
+  const words = text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [];
+  return new Set(words.filter((w) => !CONFLICT_STOPWORDS.has(w)));
+}
 
 export function makeRuleKey(ruleType: 'MUST' | 'MUST_NOT', text: string): string {
   return `${ruleType}:${text.replace(/\s+/g, ' ').trim().toLowerCase()}`;
@@ -65,4 +132,103 @@ export function getEffectiveDocRules(
     waivedMustNot,
     activeChecks,
   };
+}
+
+/**
+ * Returns a map from active ruleKey -> matching HIGH-severity ConflictAlerts for a doc.
+ * Uses explicit `conflictingRuleKeys` when available, otherwise matches tech terms or keyword overlap.
+ */
+export function getConflictingRuleMapForDoc(
+  doc: MatchedDocResult,
+  conflicts: ConflictAlert[],
+  disabledRules?: Record<string, string[]>
+): Map<string, ConflictAlert[]> {
+  const result = new Map<string, ConflictAlert[]>();
+  const highConflicts = conflicts.filter(
+    (c) => c.severity === 'HIGH' && c.pageIds.includes(doc.pageId)
+  );
+  if (highConflicts.length === 0) {
+    return result;
+  }
+
+  const activeRules: Array<{ key: string; text: string }> = [];
+  for (const rule of doc.mustRules) {
+    if (!isRuleDisabled(disabledRules, doc.pageId, 'MUST', rule)) {
+      activeRules.push({ key: makeRuleKey('MUST', rule), text: rule });
+    }
+  }
+  for (const rule of doc.mustNotRules) {
+    if (!isRuleDisabled(disabledRules, doc.pageId, 'MUST_NOT', rule)) {
+      activeRules.push({ key: makeRuleKey('MUST_NOT', rule), text: rule });
+    }
+  }
+
+  if (activeRules.length === 0) {
+    return result;
+  }
+
+  const addMatch = (key: string, alert: ConflictAlert): void => {
+    const list = result.get(key) ?? [];
+    if (!list.some((existing) => existing.id === alert.id)) {
+      list.push(alert);
+      result.set(key, list);
+    }
+  };
+
+  for (const alert of highConflicts) {
+    const explicitKeys = alert.conflictingRuleKeys?.[doc.pageId];
+    if (explicitKeys && explicitKeys.length > 0) {
+      const keySet = new Set(explicitKeys);
+      for (const rule of activeRules) {
+        if (keySet.has(rule.key)) {
+          addMatch(rule.key, alert);
+        }
+      }
+      continue;
+    }
+
+    const alertText = `${alert.summary} ${alert.recommendation}`;
+    const matchedTerms = CONFLICT_TECH_TERMS.filter((term) =>
+      matchesWholeTerm(alertText, term)
+    );
+
+    if (matchedTerms.length > 0) {
+      for (const rule of activeRules) {
+        if (matchedTerms.some((term) => matchesWholeTerm(rule.text, term))) {
+          addMatch(rule.key, alert);
+        }
+      }
+      continue;
+    }
+
+    const summaryWords = extractSignificantWords(alert.summary);
+    if (summaryWords.size === 0) {
+      continue;
+    }
+
+    let bestScore = 0;
+    const scored = activeRules.map((rule) => {
+      const ruleWords = extractSignificantWords(rule.text);
+      let overlap = 0;
+      for (const word of summaryWords) {
+        if (ruleWords.has(word)) {
+          overlap += 1;
+        }
+      }
+      if (overlap > bestScore) {
+        bestScore = overlap;
+      }
+      return { key: rule.key, overlap };
+    });
+
+    if (bestScore > 0) {
+      for (const entry of scored) {
+        if (entry.overlap === bestScore) {
+          addMatch(entry.key, alert);
+        }
+      }
+    }
+  }
+
+  return result;
 }
