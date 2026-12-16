@@ -273,6 +273,43 @@ export async function listSpaces(
   }
 }
 
+async function upgradePageToV2(
+  pageId: string,
+  title: string,
+  v2StorageHtml: string,
+  message?: string
+): Promise<void> {
+  const res = await api.asApp().requestConfluence(
+    route`/wiki/api/v2/pages/${pageId}`,
+    {
+      method: 'PUT',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        id: String(pageId),
+        status: 'current',
+        title,
+        body: {
+          representation: 'storage',
+          value: v2StorageHtml,
+        },
+        version: {
+          number: 2,
+          message: message ?? 'Updated requirements (v2) for SpecGuard drift demo',
+        },
+      }),
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text();
+    console.warn(
+      `Demo v2 upgrade skipped for "${title}" (${res.status}): ${errText.slice(0, 200)}`
+    );
+  }
+}
+
 export async function seedDemoPages(
   spaceKey: string
 ): Promise<{ created: string[]; skipped: string[] }> {
@@ -305,9 +342,18 @@ export async function seedDemoPages(
     );
     if (existingRes.ok) {
       const existingData = (await existingRes.json()) as {
-        results?: Array<{ id?: string }>;
+        results?: Array<{ id?: string; version?: { number?: number } }>;
       };
-      if ((existingData.results ?? []).length > 0) {
+      const existing = existingData.results?.[0];
+      if (existing?.id) {
+        if (page.v2StorageHtml && (existing.version?.number ?? 1) === 1) {
+          await upgradePageToV2(
+            String(existing.id),
+            page.title,
+            page.v2StorageHtml,
+            page.v2VersionMessage
+          );
+        }
         skipped.push(page.title);
         continue;
       }
@@ -362,6 +408,15 @@ export async function seedDemoPages(
           `Label warning for page ${createdPage.id} (${labelRes.status}): ${labelErr.slice(0, 200)}`
         );
       }
+    }
+
+    if (createdPage.id && page.v2StorageHtml) {
+      await upgradePageToV2(
+        String(createdPage.id),
+        page.title,
+        page.v2StorageHtml,
+        page.v2VersionMessage
+      );
     }
 
     created.push(page.title);

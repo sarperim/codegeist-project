@@ -1,4 +1,5 @@
 import Resolver from '@forge/resolver';
+import { hasDocDrift } from '../../shared/rules';
 import type {
   CreateFieldResponse,
   ProjectSettings,
@@ -7,13 +8,14 @@ import type {
   SettingsPageDataResponse,
 } from '../../shared/types';
 import { listSpaces, seedDemoPages } from '../services/confluenceService';
+import { DEMO_SEED_TICKETS } from '../services/demoSeedData';
 import {
   createAgentContextField,
   listTextFields,
   seedDemoJiraTickets,
 } from '../services/jiraApiService';
 import { getIssueState, getProjectSettings, saveProjectSettings } from '../services/kvsService';
-import { scanIssue } from '../services/specOrchestrator';
+import { applyDemoTicketPreset, scanIssue } from '../services/specOrchestrator';
 
 const resolver = new Resolver();
 
@@ -97,20 +99,33 @@ resolver.define('seedDemoTickets', async (req): Promise<SeedDemoTicketsResponse>
 
   const normalizedProjectKey = projectKey.trim().toUpperCase();
   const { created, skipped } = await seedDemoJiraTickets(normalizedProjectKey);
+  const presetBySummary = new Map(
+    DEMO_SEED_TICKETS.map((t) => [t.summary.trim().toLowerCase(), t.demoPreset])
+  );
 
   await Promise.allSettled([
-    ...created.map((ticket) =>
-      scanIssue(ticket.key, normalizedProjectKey, {
-        force: true,
-        useUserContext: false,
-      }).catch((err) => {
+    ...created.map(async (ticket) => {
+      try {
+        const preset = presetBySummary.get(ticket.summary.trim().toLowerCase());
+        if (preset) {
+          await applyDemoTicketPreset(ticket.key, normalizedProjectKey, preset);
+        } else {
+          await scanIssue(ticket.key, normalizedProjectKey, {
+            force: true,
+            useUserContext: false,
+          });
+        }
+      } catch (err) {
         console.warn(`Initial scan for demo ticket ${ticket.key} failed:`, err);
-      })
-    ),
+      }
+    }),
     ...skipped.map(async (ticket) => {
       try {
         const existingState = await getIssueState(ticket.key);
-        if (!existingState) {
+        const preset = presetBySummary.get(ticket.summary.trim().toLowerCase());
+        if (preset && (!existingState || !existingState.docs.some(hasDocDrift))) {
+          await applyDemoTicketPreset(ticket.key, normalizedProjectKey, preset);
+        } else if (!existingState) {
           await scanIssue(ticket.key, normalizedProjectKey, {
             force: true,
             useUserContext: false,

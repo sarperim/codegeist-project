@@ -52,7 +52,7 @@ SpecGuard solves this without leaving Atlassian:
 
 ### 6. 60-Second Judge & Team Onboarding (`jira:projectSettingsPage`)
 - **Multi-Terminology Presets:** Defaults to `adr, rfc, prd, ba-spec, architecture, design-doc, security-policy` with 1-click Team Presets (*Software Engineering*, *Product & BA*, *Security & Compliance*).
-- **1-Click Full Demo Setup:** Creates all 6 sample Confluence specs + 3 showcase Jira tickets (multi-spec auto-link, live conflict, superseded ADR) in one click.
+- **1-Click Full Demo Setup:** Creates all 6 sample Confluence specs (including `v2` requirement updates on `BA-004` & `ADR-005`) + 9 showcase Jira tickets (multi-spec auto-link, live conflict, superseded ADR, live Spec Drift, and live Shipped Feature Drift on a `Done` + verified ticket) in one click.
 
 ---
 

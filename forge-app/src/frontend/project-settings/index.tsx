@@ -306,10 +306,10 @@ const ProjectSettingsApp: React.FC = () => {
         <Stack space="space.075">
           <Heading size="small">Demo &amp; Judge Quick Setup</Heading>
           <Text>
-            Create all 6 sample Confluence specs and 7 showcase Jira tickets in one click
+            Create all 6 sample Confluence specs and 9 showcase Jira tickets in one click
             (covering multi-spec auto-linking, live conflict highlighting, superseded ADR
-            warnings, GraphQL, RFC 7807, and PII compliance), and bind that space to this
-            Jira project.
+            warnings, live Spec Drift, Shipped Feature Drift, GraphQL, RFC 7807, and PII
+            compliance), and bind that space to this Jira project.
           </Text>
           <Inline space="space.100" alignBlock="center">
             <Select
@@ -331,7 +331,7 @@ const ProjectSettingsApp: React.FC = () => {
               isDisabled={saving || !seedSpaceKey}
               onClick={handleFullDemoSetup}
             >
-              1-Click Full Demo Setup (6 Specs + 7 Tickets)
+              1-Click Full Demo Setup (6 Specs + 9 Tickets)
             </Button>
           </Inline>
           {seededTickets.length > 0 && (

@@ -608,3 +608,47 @@ export async function createDriftRemediationTicket(params: {
   const created = (await res.json()) as { key: string };
   return { createdKey: created.key, summary };
 }
+
+export async function transitionIssueToDone(issueKey: string): Promise<boolean> {
+  try {
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/issue/${issueKey}/transitions`
+    );
+    if (!res.ok) {
+      return false;
+    }
+    const data = (await res.json()) as {
+      transitions?: Array<{
+        id?: string;
+        name?: string;
+        to?: { statusCategory?: { key?: string } };
+      }>;
+    };
+    const transitions = data.transitions ?? [];
+    const doneTransition =
+      transitions.find(
+        (t) => t.to?.statusCategory?.key?.toLowerCase() === 'done'
+      ) ??
+      transitions.find((t) =>
+        /^(done|closed|resolved|complete)/i.test(t.name ?? '')
+      );
+
+    if (!doneTransition?.id) {
+      return false;
+    }
+
+    const postRes = await api.asApp().requestJira(
+      route`/rest/api/3/issue/${issueKey}/transitions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transition: { id: doneTransition.id },
+        }),
+      }
+    );
+    return postRes.ok;
+  } catch {
+    return false;
+  }
+}

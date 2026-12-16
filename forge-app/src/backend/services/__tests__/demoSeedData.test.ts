@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { computeSpecDriftDiff } from '../../../shared/rules';
 import type { ConfluenceCandidate, JiraIssueData } from '../../../shared/types';
 import { detectConflicts } from '../conflictService';
+import { stripConfluenceHtml } from '../confluenceService';
 import { DEMO_SEED_PAGES, DEMO_SEED_TICKETS } from '../demoSeedData';
-import { scoreCandidates } from '../scoringService';
+import { extractRules, scoreCandidates } from '../scoringService';
 
 function stripHtml(html: string): string {
   return html
@@ -114,5 +116,49 @@ describe('DEMO_SEED_TICKETS end-to-end scoring & conflict scenarios', () => {
     expect(titles.some((t) => t.startsWith('BA-004:'))).toBe(true);
     expect(titles.some((t) => t.startsWith('ADR-002:'))).toBe(true);
     expect(detectConflicts(scored).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+  });
+
+  it('Ticket 8 (Spec Drift) links ADR-005 with zero HIGH conflicts and v1 -> v2 diff adds correlationId rule', () => {
+    const scored = scoreCandidates(toIssue(7), candidates, 45);
+    expect(scored.some((d) => d.title.startsWith('ADR-005:'))).toBe(true);
+    expect(detectConflicts(scored).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+    expect(DEMO_SEED_TICKETS[7].demoPreset).toEqual({
+      kind: 'SPEC_DRIFT',
+      targetSpecPrefix: 'ADR-005:',
+    });
+
+    const adr005 = DEMO_SEED_PAGES.find((p) => p.title.startsWith('ADR-005:'))!;
+    const v1 = extractRules(stripConfluenceHtml(adr005.storageHtml), adr005.title);
+    const v2 = extractRules(stripConfluenceHtml(adr005.v2StorageHtml!), adr005.title);
+    const diff = computeSpecDriftDiff(
+      { mustRules: v1.mustRules, mustNotRules: v1.mustNotRules, pageVersion: 1 },
+      { mustRules: v2.mustRules, mustNotRules: v2.mustNotRules },
+      2
+    );
+    expect(diff.addedMust.some((r) => r.includes('correlationId'))).toBe(true);
+  });
+
+  it('Ticket 9 (Shipped Feature Drift) links BA-004 and ADR-002 with zero HIGH conflicts and v1 -> v2 diff adds email rule', () => {
+    const scored = scoreCandidates(toIssue(8), candidates, 45);
+    const titles = scored.map((d) => d.title);
+    expect(titles.some((t) => t.startsWith('BA-004:'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('ADR-002:'))).toBe(true);
+    expect(detectConflicts(scored).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+    expect(DEMO_SEED_TICKETS[8].demoPreset).toEqual({
+      kind: 'SHIPPED_DRIFT',
+      targetSpecPrefix: 'BA-004:',
+    });
+
+    const ba004 = DEMO_SEED_PAGES.find((p) => p.title.startsWith('BA-004:'))!;
+    const v1 = extractRules(stripConfluenceHtml(ba004.storageHtml), ba004.title);
+    const v2 = extractRules(stripConfluenceHtml(ba004.v2StorageHtml!), ba004.title);
+    const diff = computeSpecDriftDiff(
+      { mustRules: v1.mustRules, mustNotRules: v1.mustNotRules, pageVersion: 1 },
+      { mustRules: v2.mustRules, mustNotRules: v2.mustNotRules },
+      2
+    );
+    expect(diff.addedMust.some((r) => r.includes('cancellation confirmation email'))).toBe(
+      true
+    );
   });
 });

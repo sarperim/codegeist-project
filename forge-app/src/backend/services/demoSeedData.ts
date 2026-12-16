@@ -2,6 +2,8 @@ export interface DemoSeedPage {
   title: string;
   labels: string[];
   storageHtml: string;
+  v2StorageHtml?: string;
+  v2VersionMessage?: string;
 }
 
 export interface DemoSeedTicket {
@@ -9,6 +11,10 @@ export interface DemoSeedTicket {
   labels: string[];
   descriptionMarkdown: string;
   scenario: string;
+  demoPreset?: {
+    kind: 'SPEC_DRIFT' | 'SHIPPED_DRIFT';
+    targetSpecPrefix: string;
+  };
 }
 
 export const DEMO_SEED_PAGES: DemoSeedPage[] = [
@@ -74,6 +80,20 @@ export const DEMO_SEED_PAGES: DemoSeedPage[] = [
         <li><strong>MUST NOT:</strong> Hard-delete subscription records on cancellation.</li>
       </ul>
     `.trim(),
+    v2VersionMessage: 'PM added 5-minute cancellation confirmation email requirement',
+    v2StorageHtml: `
+      <p><strong>Status:</strong> Accepted</p>
+      <h2>Business Requirements</h2>
+      <p>When a customer cancels a paid subscription via a billing webhook or account action, Finance and Compliance require an immutable audit record and an accurate grace-period window until the end of the current billing cycle.</p>
+      <h2>Constraints &amp; Acceptance Rules</h2>
+      <ul>
+        <li><strong>MUST:</strong> Write an audit_events record containing actorId, action "SUBSCRIPTION_CANCELLED", subscriptionId, and correlationId for every cancellation event.</li>
+        <li><strong>MUST:</strong> Set status = "PENDING_CANCELLATION" and populate gracePeriodEndsAt rather than immediately deleting or hard-revoking access before period end.</li>
+        <li><strong>MUST:</strong> Send a cancellation confirmation email with the exact gracePeriodEndsAt timestamp within 5 minutes of cancellation.</li>
+        <li><strong>MUST NOT:</strong> Log or store raw PII (customer email, IP address, auth tokens, or card PAN) inside audit_events.metadata or application logs.</li>
+        <li><strong>MUST NOT:</strong> Hard-delete subscription records on cancellation.</li>
+      </ul>
+    `.trim(),
   },
   {
     title: 'ADR-005: API Errors Must Follow RFC 7807 Problem Details',
@@ -85,6 +105,18 @@ export const DEMO_SEED_PAGES: DemoSeedPage[] = [
       <h2>Decision &amp; Constraints</h2>
       <ul>
         <li><strong>MUST:</strong> Return application/problem+json responses following RFC 7807 (type, title, status, detail, instance) for all 4xx and 5xx HTTP errors.</li>
+        <li><strong>MUST NOT:</strong> Leak stack traces, database error messages, or internal secrets in HTTP error responses.</li>
+      </ul>
+    `.trim(),
+    v2VersionMessage: 'Architect added correlationId tracing requirement for 5xx errors',
+    v2StorageHtml: `
+      <p><strong>Status:</strong> Accepted</p>
+      <h2>Context</h2>
+      <p>Clients and monitoring pipelines rely on uniform machine-readable error envelopes across all backend services.</p>
+      <h2>Decision &amp; Constraints</h2>
+      <ul>
+        <li><strong>MUST:</strong> Return application/problem+json responses following RFC 7807 (type, title, status, detail, instance) for all 4xx and 5xx HTTP errors.</li>
+        <li><strong>MUST:</strong> Include a unique correlationId extension field in every 5xx RFC 7807 Problem Details payload for distributed tracing.</li>
         <li><strong>MUST NOT:</strong> Leak stack traces, database error messages, or internal secrets in HTTP error responses.</li>
       </ul>
     `.trim(),
@@ -170,5 +202,31 @@ export const DEMO_SEED_TICKETS: DemoSeedTicket[] = [
 
 - Keep \`gracePeriodEndsAt\` and \`PENDING_CANCELLATION\` intact without hard-deleting subscriptions.
 - Strip raw PII (customer email, IP address, auth tokens, card PAN) from \`audit_events.metadata\` and application logs.`,
+  },
+  {
+    summary: 'Implement centralized error middleware with RFC 7807 Problem Details',
+    labels: ['errors', 'rfc7807', 'observability', 'spec-drift'],
+    scenario: 'Live Spec Drift (ADR-005 v1 → v2 requirement added)',
+    demoPreset: {
+      kind: 'SPEC_DRIFT',
+      targetSpecPrefix: 'ADR-005:',
+    },
+    descriptionMarkdown: `Implement centralized error middleware returning \`application/problem+json\` RFC 7807 Problem Details (\`type\`, \`title\`, \`status\`, \`detail\`, \`instance\`) for all 4xx and 5xx HTTP errors.
+
+- Ensure stack traces, database error messages, and internal secrets are never leaked in error responses.
+- Keep machine-readable error envelopes consistent across backend services.`,
+  },
+  {
+    summary: 'Ship subscription cancellation grace period and non-PII audit trail repository',
+    labels: ['subscriptions', 'audit', 'drizzle', 'shipped-drift'],
+    scenario: 'Live Shipped Feature Drift (Done + Verified vs BA-004 v1 → v2)',
+    demoPreset: {
+      kind: 'SHIPPED_DRIFT',
+      targetSpecPrefix: 'BA-004:',
+    },
+    descriptionMarkdown: `Shipped subscription cancellation handler and Drizzle ORM audit repository under \`src/db/repositories/\`.
+
+- Records \`audit_events\` (\`actorId\`, \`SUBSCRIPTION_CANCELLED\`, \`subscriptionId\`, \`correlationId\`) without storing raw PII.
+- Sets \`status = "PENDING_CANCELLATION"\` and populates \`gracePeriodEndsAt\` without hard-deleting subscription records.`,
   },
 ];

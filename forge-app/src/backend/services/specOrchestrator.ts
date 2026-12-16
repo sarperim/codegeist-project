@@ -20,11 +20,14 @@ import {
   getLatestPageVersions,
   getPageById,
   searchCandidatePages,
+  stripConfluenceHtml,
 } from './confluenceService';
+import { DEMO_SEED_PAGES, type DemoSeedTicket } from './demoSeedData';
 import {
   createDriftRemediationTicket,
   getIssue,
   getIssueMetadataByKeys,
+  transitionIssueToDone,
 } from './jiraApiService';
 import { syncIssueToJira } from './jiraSyncService';
 import {
@@ -754,4 +757,109 @@ export async function createRemediationForDrift(
     removedMustNot: diff?.removedMustNot ?? [],
     affectedFiles,
   });
+}
+
+export async function applyDemoTicketPreset(
+  issueKey: string,
+  projectKey: string,
+  preset: NonNullable<DemoSeedTicket['demoPreset']>
+): Promise<IssueSpecState> {
+  if (preset.kind === 'SHIPPED_DRIFT') {
+    await transitionIssueToDone(issueKey);
+  }
+
+  const { state, settings } = await scanIssue(issueKey, projectKey, {
+    force: true,
+    useUserContext: false,
+  });
+
+  const seedPage = DEMO_SEED_PAGES.find((p) =>
+    p.title.startsWith(preset.targetSpecPrefix)
+  );
+  const v1Rules = seedPage
+    ? extractRules(stripConfluenceHtml(seedPage.storageHtml), seedPage.title)
+    : undefined;
+
+  const verifiedSpecVersions: Record<string, number> = {};
+  const updatedDocs = state.docs.map((doc) => {
+    const isTarget = doc.title.startsWith(preset.targetSpecPrefix);
+    if (!isTarget) {
+      if (doc.pageVersion) {
+        verifiedSpecVersions[doc.pageId] = doc.pageVersion;
+      }
+      return doc;
+    }
+
+    const currentVersion = Math.max(2, doc.latestPageVersion ?? doc.pageVersion ?? 2);
+    const prevVersion = currentVersion - 1;
+    verifiedSpecVersions[doc.pageId] = prevVersion;
+
+    const prevMust = v1Rules?.mustRules ?? doc.mustRules;
+    const prevMustNot = v1Rules?.mustNotRules ?? doc.mustNotRules;
+    const prevChecks = v1Rules?.verificationChecks ?? doc.verificationChecks;
+
+    return {
+      ...doc,
+      pageVersion: prevVersion,
+      latestPageVersion: currentVersion,
+      mustRules: prevMust,
+      mustNotRules: prevMustNot,
+      verificationChecks: prevChecks,
+      driftDiff: computeSpecDriftDiff(
+        {
+          mustRules: prevMust,
+          mustNotRules: prevMustNot,
+          pageVersion: prevVersion,
+        },
+        {
+          mustRules: doc.mustRules,
+          mustNotRules: doc.mustNotRules,
+        },
+        currentVersion
+      ),
+    };
+  });
+
+  const latestComplianceReport: ComplianceReport | undefined =
+    preset.kind === 'SHIPPED_DRIFT'
+      ? {
+          agentName: 'Claude Code',
+          submittedAt: new Date(Date.now() - 3600_000).toISOString(),
+          summary:
+            'Verified BA-004 v1 grace period & non-PII audit trail and ADR-002 Drizzle ORM repositories.',
+          overallStatus: 'PASSED',
+          passCount: 3,
+          failCount: 0,
+          waivedCount: 0,
+          verifiedSpecVersions,
+          checks: [
+            {
+              ruleText:
+                'Write an audit_events record containing actorId, action "SUBSCRIPTION_CANCELLED", subscriptionId, and correlationId for every cancellation event.',
+              status: 'PASS',
+              evidence: 'src/db/repositories/auditRepo.ts',
+            },
+            {
+              ruleText:
+                'Set status = "PENDING_CANCELLATION" and populate gracePeriodEndsAt rather than immediately deleting or hard-revoking access before period end.',
+              status: 'PASS',
+              evidence: 'src/db/repositories/subscriptionRepo.ts',
+            },
+            {
+              ruleText:
+                'Route all PostgreSQL reads and writes through Drizzle ORM repository modules under src/db/repositories/.',
+              status: 'PASS',
+              evidence: 'src/server.ts',
+            },
+          ],
+        }
+      : state.latestComplianceReport;
+
+  let nextState: IssueSpecState = {
+    ...state,
+    docs: updatedDocs,
+    latestComplianceReport,
+  };
+  nextState = await syncIssueToJira(nextState, settings);
+  return saveIssueState(issueKey, nextState);
 }
