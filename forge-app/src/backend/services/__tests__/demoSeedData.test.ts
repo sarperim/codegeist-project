@@ -85,4 +85,34 @@ describe('DEMO_SEED_TICKETS end-to-end scoring & conflict scenarios', () => {
     expect(lifecycleAlert).toBeDefined();
     expect(lifecycleAlert?.recommendation).toContain('ADR-002');
   });
+
+  it('Ticket 4 links ADR-005 (RFC 7807) with zero HIGH conflicts', () => {
+    const scored = scoreCandidates(toIssue(3), candidates, 45);
+    expect(scored.some((d) => d.title.startsWith('ADR-005:'))).toBe(true);
+    expect(detectConflicts(scored).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+  });
+
+  it('Ticket 5 links ADR-006 (GraphQL) and ADR-005 (RFC 7807) with zero HIGH conflicts', () => {
+    const scored = scoreCandidates(toIssue(4), candidates, 45);
+    const titles = scored.map((d) => d.title);
+    expect(titles.some((t) => t.startsWith('ADR-006:'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('ADR-005:'))).toBe(true);
+    expect(detectConflicts(scored).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+  });
+
+  it('Ticket 6 links ADR-003 (Webhook) and ADR-005 (RFC 7807) with zero HIGH conflicts', () => {
+    const scored = scoreCandidates(toIssue(5), candidates, 45);
+    const titles = scored.map((d) => d.title);
+    expect(titles.some((t) => t.startsWith('ADR-003:'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('ADR-005:'))).toBe(true);
+    expect(detectConflicts(scored).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+  });
+
+  it('Ticket 7 links BA-004 (PII Audit) and ADR-002 (Drizzle) with zero HIGH conflicts', () => {
+    const scored = scoreCandidates(toIssue(6), candidates, 45);
+    const titles = scored.map((d) => d.title);
+    expect(titles.some((t) => t.startsWith('BA-004:'))).toBe(true);
+    expect(titles.some((t) => t.startsWith('ADR-002:'))).toBe(true);
+    expect(detectConflicts(scored).filter((c) => c.severity === 'HIGH')).toHaveLength(0);
+  });
 });

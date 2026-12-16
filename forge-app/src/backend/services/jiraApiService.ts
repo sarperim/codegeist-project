@@ -361,6 +361,7 @@ export async function seedDemoJiraTickets(projectKey: string): Promise<{
 
   const created: SeedDemoTicketResult[] = [];
   const skipped: SeedDemoTicketResult[] = [];
+  const toCreate: typeof DEMO_SEED_TICKETS = [];
 
   for (const ticket of DEMO_SEED_TICKETS) {
     const existingKey = existingBySummary.get(ticket.summary.trim().toLowerCase());
@@ -370,38 +371,44 @@ export async function seedDemoJiraTickets(projectKey: string): Promise<{
         summary: ticket.summary,
         scenario: ticket.scenario,
       });
-      continue;
+    } else {
+      toCreate.push(ticket);
     }
-
-    const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          project: { key: normalizedProject },
-          issuetype: issueTypeField,
-          summary: ticket.summary,
-          description: markdownToAdf(ticket.descriptionMarkdown),
-          labels: ticket.labels,
-        },
-      }),
-    });
-
-    if (!res.ok) {
-      const err = await res.text();
-      throw new Error(
-        `Failed to create demo ticket "${ticket.summary}" (${res.status}): ${err.slice(0, 300)}`
-      );
-    }
-
-    const createdData = (await res.json()) as { key: string };
-    created.push({
-      key: createdData.key,
-      summary: ticket.summary,
-      scenario: ticket.scenario,
-    });
   }
 
+  const createdResults = await Promise.all(
+    toCreate.map(async (ticket) => {
+      const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            project: { key: normalizedProject },
+            issuetype: issueTypeField,
+            summary: ticket.summary,
+            description: markdownToAdf(ticket.descriptionMarkdown),
+            labels: ticket.labels,
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        const err = await res.text();
+        throw new Error(
+          `Failed to create demo ticket "${ticket.summary}" (${res.status}): ${err.slice(0, 300)}`
+        );
+      }
+
+      const createdData = (await res.json()) as { key: string };
+      return {
+        key: createdData.key,
+        summary: ticket.summary,
+        scenario: ticket.scenario,
+      };
+    })
+  );
+
+  created.push(...createdResults);
   return { created, skipped };
 }
 
