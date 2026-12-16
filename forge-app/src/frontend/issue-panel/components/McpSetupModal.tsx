@@ -21,12 +21,14 @@ import { ATLASSIAN_MCP_URL, SPECGUARD_MCP_URL } from '../../../shared/constants'
 interface McpSetupModalProps {
   isOpen: boolean;
   issueKey?: string;
+  agentContextPreview?: string;
   onClose: () => void;
 }
 
 export const McpSetupModal: React.FC<McpSetupModalProps> = ({
   isOpen,
   issueKey,
+  agentContextPreview,
   onClose,
 }) => {
   const targetIssue = issueKey ?? 'PROJ-1';
@@ -102,6 +104,7 @@ ${JSON.stringify(
                   <Tab>Cursor</Tab>
                   <Tab>Claude Code</Tab>
                   <Tab>Gemini / Antigravity</Tab>
+                  <Tab>Payload Preview</Tab>
                 </TabList>
                 <TabPanel>
                   <Stack space="space.075">
@@ -125,6 +128,18 @@ ${JSON.stringify(
                       Save to <Strong>~/.gemini/config/mcp_config.json</Strong>:
                     </Text>
                     <CodeBlock language="json" text={geminiConfig} />
+                  </Stack>
+                </TabPanel>
+                <TabPanel>
+                  <Stack space="space.075">
+                    <Text>
+                      Exact <Strong>Agent Context</Strong> Markdown synced to{' '}
+                      <Strong>{targetIssue}</Strong>:
+                    </Text>
+                    <CodeBlock
+                      language="markdown"
+                      text={agentContextPreview || 'No Agent Context synced yet.'}
+                    />
                   </Stack>
                 </TabPanel>
               </Tabs>

@@ -267,9 +267,11 @@ export const SpecCard: React.FC<SpecCardProps> = ({
         <Inline spread="space-between" alignBlock="center">
           <Inline space="space.075" alignBlock="center">
             <Lozenge appearance="inprogress">{doc.docType}</Lozenge>
-            <Lozenge appearance={getStatusAppearance(doc.lifecycleStatus)}>
-              {doc.lifecycleStatus}
-            </Lozenge>
+            {doc.lifecycleStatus !== 'ACTIVE' && (
+              <Lozenge appearance={getStatusAppearance(doc.lifecycleStatus)}>
+                {doc.lifecycleStatus}
+              </Lozenge>
+            )}
             <Lozenge appearance="default">{`${doc.confidence}%`}</Lozenge>
             <Lozenge appearance="new">{getSourceLabel(doc.source)}</Lozenge>
             {hasHighConflict && (
