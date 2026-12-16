@@ -8,6 +8,7 @@ interface AlertBannerProps {
   busy: boolean;
   onDismissOutdated: () => void;
   onRescan: () => void;
+  onResolveConflict: (conflictId: string) => void;
 }
 
 export const AlertBanner: React.FC<AlertBannerProps> = ({
@@ -16,6 +17,7 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({
   busy,
   onDismissOutdated,
   onRescan,
+  onResolveConflict,
 }) => {
   const highConflicts = conflicts.filter((c) => c.severity === 'HIGH');
   const outdatedDocs = docs.filter(
@@ -41,12 +43,20 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({
           appearance="error"
           title={`Conflicting Specifications (${alert.detectedBy})`}
         >
-          <Stack space="space.050">
+          <Stack space="space.075">
             <Text>{alert.summary}</Text>
+            {alert.recommendation && <Text>{alert.recommendation}</Text>}
             <Text>
-              <Strong>Tip:</Strong> Uncheck the conflicting rule on one spec card below
-              to grant a ticket exception and clear this conflict.
+              <Strong>Tip:</Strong> Uncheck the red-highlighted conflicting rule on one
+              spec card below to grant a ticket exception, or mark this conflict resolved.
             </Text>
+            <Button
+              appearance="subtle"
+              isDisabled={busy}
+              onClick={() => onResolveConflict(alert.id)}
+            >
+              Mark Resolved
+            </Button>
           </Stack>
         </SectionMessage>
       ))}

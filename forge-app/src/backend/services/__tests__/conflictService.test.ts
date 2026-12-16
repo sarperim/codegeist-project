@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeRuleKey } from '../../../shared/rules';
+import { getConflictingRuleMapForDoc, makeRuleKey } from '../../../shared/rules';
 import { detectConflicts } from '../conflictService';
 import type { ConflictAlert, MatchedDocResult } from '../../../shared/types';
 
@@ -108,5 +108,106 @@ describe('conflictService', () => {
       '21': [makeRuleKey('MUST_NOT', 'Expose new REST endpoints on the public gateway.')],
     };
     expect(detectConflicts([restWebhook, graphqlOnly], [], disabledRules)).toHaveLength(0);
+  });
+
+  it('populates conflictingRuleKeys on heuristic conflicts and suppresses resolved Rovo conflicts', () => {
+    const restWebhook = makeDoc({
+      pageId: '20',
+      title: 'ADR-003: Webhook Endpoints',
+      mustRules: [
+        'Expose a REST webhook endpoint with HMAC signature validation.',
+        'Require X-Idempotency-Key header.',
+      ],
+    });
+    const graphqlOnly = makeDoc({
+      pageId: '21',
+      title: 'ADR-006: GraphQL Public API',
+      mustRules: ['Serve all public APIs over GraphQL.'],
+      mustNotRules: ['Expose new REST endpoints on the public gateway.'],
+    });
+
+    const heuristicAlerts = detectConflicts([restWebhook, graphqlOnly]);
+    expect(heuristicAlerts).toHaveLength(1);
+    expect(heuristicAlerts[0].conflictingRuleKeys?.['20']).toEqual([
+      makeRuleKey('MUST', 'Expose a REST webhook endpoint with HMAC signature validation.'),
+    ]);
+    expect(heuristicAlerts[0].conflictingRuleKeys?.['21']).toEqual([
+      makeRuleKey('MUST_NOT', 'Expose new REST endpoints on the public gateway.'),
+    ]);
+
+    const rovoAlert: ConflictAlert = {
+      id: 'rovo:20:21',
+      severity: 'HIGH',
+      pageIds: ['20', '21'],
+      summary: 'Conflicting API protocols for webhooks: GraphQL vs REST.',
+      recommendation: 'Confirm if webhooks are an exception to the GraphQL-only rule.',
+      detectedBy: 'ROVO',
+    };
+    expect(detectConflicts([restWebhook, graphqlOnly], [rovoAlert])).toHaveLength(2);
+    expect(
+      detectConflicts([restWebhook, graphqlOnly], [rovoAlert], undefined, ['rovo:20:21'])
+    ).toHaveLength(1);
+  });
+
+  it('matches only conflicted rules in getConflictingRuleMapForDoc and clears when disabled', () => {
+    const adr003 = makeDoc({
+      pageId: '20',
+      title: 'ADR-003: Webhook Endpoints',
+      mustRules: [
+        'Expose incoming provider webhooks as dedicated REST POST endpoints under /webhooks/*.',
+        'Require and persist the X-Idempotency-Key header.',
+      ],
+    });
+    const adr006 = makeDoc({
+      pageId: '21',
+      title: 'ADR-006: GraphQL Public API',
+      mustRules: ['Serve all newly added external endpoints through GraphQL mutations and queries on /graphql.'],
+      mustNotRules: ['Expose new REST endpoints on the public API gateway.'],
+    });
+
+    const rovoAlert: ConflictAlert = {
+      id: 'rovo:0:20:21',
+      severity: 'HIGH',
+      pageIds: ['20', '21'],
+      summary: 'Conflicting API protocols for webhooks: GraphQL vs REST.',
+      recommendation: 'ADR-006 mandates GraphQL, but ADR-003 requires REST POST endpoints.',
+      detectedBy: 'ROVO',
+    };
+
+    const map003 = getConflictingRuleMapForDoc(adr003, [rovoAlert]);
+    expect(
+      map003.has(
+        makeRuleKey(
+          'MUST',
+          'Expose incoming provider webhooks as dedicated REST POST endpoints under /webhooks/*.'
+        )
+      )
+    ).toBe(true);
+    expect(
+      map003.has(makeRuleKey('MUST', 'Require and persist the X-Idempotency-Key header.'))
+    ).toBe(false);
+
+    const map006 = getConflictingRuleMapForDoc(adr006, [rovoAlert]);
+    expect(
+      map006.has(
+        makeRuleKey(
+          'MUST',
+          'Serve all newly added external endpoints through GraphQL mutations and queries on /graphql.'
+        )
+      )
+    ).toBe(true);
+    expect(
+      map006.has(makeRuleKey('MUST_NOT', 'Expose new REST endpoints on the public API gateway.'))
+    ).toBe(true);
+
+    const disabledRules = {
+      '21': [makeRuleKey('MUST_NOT', 'Expose new REST endpoints on the public API gateway.')],
+    };
+    const map006AfterWaive = getConflictingRuleMapForDoc(adr006, [rovoAlert], disabledRules);
+    expect(
+      map006AfterWaive.has(
+        makeRuleKey('MUST_NOT', 'Expose new REST endpoints on the public API gateway.')
+      )
+    ).toBe(false);
   });
 });

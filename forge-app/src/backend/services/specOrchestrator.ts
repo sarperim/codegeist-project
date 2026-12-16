@@ -54,7 +54,8 @@ export async function scanIssue(
   const conflicts = detectConflicts(
     mergedDocs,
     existing?.conflicts,
-    existing?.disabledRules
+    existing?.disabledRules,
+    existing?.resolvedConflictIds
   );
 
   let nextState: IssueSpecState = {
@@ -62,6 +63,7 @@ export async function scanIssue(
     projectKey,
     docs: mergedDocs,
     conflicts,
+    resolvedConflictIds: existing?.resolvedConflictIds,
     pinnedPageIds: existing?.pinnedPageIds ?? [],
     removedPageIds: existing?.removedPageIds ?? [],
     disabledRules: existing?.disabledRules,
@@ -102,7 +104,8 @@ export async function removeIssueDoc(
   const conflicts = detectConflicts(
     docs,
     existing?.conflicts,
-    existing?.disabledRules
+    existing?.disabledRules,
+    existing?.resolvedConflictIds
   );
 
   let nextState: IssueSpecState = {
@@ -110,6 +113,7 @@ export async function removeIssueDoc(
     projectKey,
     docs,
     conflicts,
+    resolvedConflictIds: existing?.resolvedConflictIds,
     pinnedPageIds,
     removedPageIds,
     disabledRules: existing?.disabledRules,
@@ -154,7 +158,8 @@ export async function pinIssueDoc(
   const conflicts = detectConflicts(
     docs,
     existing?.conflicts,
-    existing?.disabledRules
+    existing?.disabledRules,
+    existing?.resolvedConflictIds
   );
 
   let nextState: IssueSpecState = {
@@ -162,6 +167,7 @@ export async function pinIssueDoc(
     projectKey,
     docs,
     conflicts,
+    resolvedConflictIds: existing?.resolvedConflictIds,
     pinnedPageIds,
     removedPageIds,
     disabledRules: existing?.disabledRules,
@@ -241,7 +247,8 @@ export async function applyRovoAudit(
   const conflicts = detectConflicts(
     mergedDocs,
     normalizedRovoConflicts,
-    existing?.disabledRules
+    existing?.disabledRules,
+    undefined
   );
 
   let nextState: IssueSpecState = {
@@ -249,6 +256,7 @@ export async function applyRovoAudit(
     projectKey,
     docs: mergedDocs,
     conflicts,
+    resolvedConflictIds: undefined,
     pinnedPageIds: existing?.pinnedPageIds ?? [],
     removedPageIds: existing?.removedPageIds ?? [],
     disabledRules: existing?.disabledRules,
@@ -317,12 +325,44 @@ export async function toggleIssueRule(
   const conflicts = detectConflicts(
     existing.docs,
     existing.conflicts,
-    nextDisabled
+    nextDisabled,
+    existing.resolvedConflictIds
   );
 
   let nextState: IssueSpecState = {
     ...existing,
     disabledRules: Object.keys(nextDisabled).length > 0 ? nextDisabled : undefined,
+    conflicts,
+  };
+  nextState = await syncIssueToJira(nextState, settings);
+  return saveIssueState(issueKey, nextState);
+}
+
+export async function resolveIssueConflict(
+  issueKey: string,
+  projectKeyHint: string | undefined,
+  conflictId: string
+): Promise<IssueSpecState> {
+  const existing = await getIssueState(issueKey);
+  if (!existing) {
+    throw new Error(`No SpecGuard state found for ${issueKey}.`);
+  }
+  const projectKey = (projectKeyHint ?? existing.projectKey).toUpperCase();
+  const settings = await getProjectSettings(projectKey);
+
+  const resolvedConflictIds = Array.from(
+    new Set([...(existing.resolvedConflictIds ?? []), conflictId])
+  );
+  const conflicts = detectConflicts(
+    existing.docs,
+    existing.conflicts,
+    existing.disabledRules,
+    resolvedConflictIds
+  );
+
+  let nextState: IssueSpecState = {
+    ...existing,
+    resolvedConflictIds,
     conflicts,
   };
   nextState = await syncIssueToJira(nextState, settings);
@@ -354,7 +394,12 @@ export async function dismissOutdatedDocs(
   );
   const pinnedPageIds = existing.pinnedPageIds.filter((id) => !outdatedIds.has(id));
   const docs = existing.docs.filter((d) => !outdatedIds.has(d.pageId));
-  const conflicts = detectConflicts(docs, existing.conflicts, existing.disabledRules);
+  const conflicts = detectConflicts(
+    docs,
+    existing.conflicts,
+    existing.disabledRules,
+    existing.resolvedConflictIds
+  );
 
   let nextState: IssueSpecState = {
     ...existing,

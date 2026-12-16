@@ -46,6 +46,7 @@ export interface ConflictAlert {
   summary: string;
   recommendation: string;
   detectedBy: 'HEURISTIC' | 'ROVO';
+  conflictingRuleKeys?: Record<string, string[]>;
 }
 
 export interface IssueSpecState {
@@ -53,6 +54,7 @@ export interface IssueSpecState {
   projectKey: string;
   docs: MatchedDocResult[];
   conflicts: ConflictAlert[];
+  resolvedConflictIds?: string[];
   pinnedPageIds: string[];
   removedPageIds: string[];
   disabledRules?: Record<string, string[]>;

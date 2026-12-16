@@ -153,6 +153,7 @@ const IssuePanelApp: React.FC = () => {
   const resolvedProject = state?.projectKey ?? projectKey ?? '';
   const allDocs = state?.docs ?? [];
   const allExpanded = allDocs.length > 0 && expandedIds.size >= allDocs.length;
+  const docTitlesById = Object.fromEntries(allDocs.map((d) => [d.pageId, d.title]));
 
   return (
     <Box padding="space.150">
@@ -294,6 +295,13 @@ const IssuePanelApp: React.FC = () => {
             onRescan={() =>
               void runRpcUpdate('rescanIssue', {}, 'Re-scan failed.')
             }
+            onResolveConflict={(conflictId) =>
+              void runRpcUpdate(
+                'resolveConflict',
+                { conflictId },
+                'Failed to resolve conflict.'
+              )
+            }
           />
         )}
 
@@ -311,6 +319,8 @@ const IssuePanelApp: React.FC = () => {
               <SpecCard
                 key={doc.pageId}
                 doc={doc}
+                conflicts={state?.conflicts ?? []}
+                docTitlesById={docTitlesById}
                 disabledRules={state?.disabledRules}
                 expanded={expandedIds.has(doc.pageId)}
                 busy={busy}
