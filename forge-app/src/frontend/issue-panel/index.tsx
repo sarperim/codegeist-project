@@ -14,10 +14,13 @@ import ForgeReconciler, {
   useProductContext,
 } from '@forge/react';
 import type { IssueSpecState, PanelStateResponse } from '../../shared/types';
+import { formatUiError } from '../utils/formatError';
 import { invokeRpc } from '../utils/invokeRpc';
 import { AddSpecPicker } from './components/AddSpecPicker';
 import { AlertBanner } from './components/AlertBanner';
+import { ComplianceReportCard } from './components/ComplianceReportCard';
 import { CustomRulesSection } from './components/CustomRulesSection';
+import { McpSetupModal } from './components/McpSetupModal';
 import { SpecCard } from './components/SpecCard';
 
 function getInitialExpandedIds(state: IssueSpecState): Set<string> {
@@ -47,6 +50,7 @@ const IssuePanelApp: React.FC = () => {
   const [showPicker, setShowPicker] = useState(false);
   const [showCustomForm, setShowCustomForm] = useState(false);
   const [showMcpPreview, setShowMcpPreview] = useState(false);
+  const [showMcpModal, setShowMcpModal] = useState(false);
   const [rovoAvailable, setRovoAvailable] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +67,7 @@ const IssuePanelApp: React.FC = () => {
       setData(res);
       setExpandedIds(getInitialExpandedIds(res.state));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load SpecGuard state.');
+      setError(formatUiError(err, 'Failed to load SpecGuard state.'));
     } finally {
       setLoading(false);
     }
@@ -90,7 +94,7 @@ const IssuePanelApp: React.FC = () => {
         prompt: `Audit ${issueKey} for applicable ADRs, deprecated or conflicting specs, and MUST/MUST NOT guardrails, then save and sync them.`,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to open Rovo Chat.');
+      setError(formatUiError(err, 'Unable to open Rovo Chat.'));
     }
   };
 
@@ -110,7 +114,7 @@ const IssuePanelApp: React.FC = () => {
       });
       setData(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : errFallback);
+      setError(formatUiError(err, errFallback));
     } finally {
       setBusy(false);
     }
@@ -211,6 +215,12 @@ const IssuePanelApp: React.FC = () => {
             >
               {showMcpPreview ? 'Hide MCP' : 'MCP Preview'}
             </Button>
+            <Button
+              appearance="subtle"
+              onClick={() => setShowMcpModal(true)}
+            >
+              Connect MCP
+            </Button>
             {rovoAvailable && (
               <Button
                 appearance="default"
@@ -285,6 +295,7 @@ const IssuePanelApp: React.FC = () => {
             docs={allDocs}
             conflicts={state.conflicts}
             busy={busy}
+            rovoAvailable={rovoAvailable}
             onDismissOutdated={() =>
               void runRpcUpdate(
                 'dismissOutdatedDocs',
@@ -295,6 +306,7 @@ const IssuePanelApp: React.FC = () => {
             onRescan={() =>
               void runRpcUpdate('rescanIssue', {}, 'Re-scan failed.')
             }
+            onRovoAudit={() => void handleRovoAudit()}
             onResolveConflict={(conflictId) =>
               void runRpcUpdate(
                 'resolveConflict',
@@ -305,13 +317,29 @@ const IssuePanelApp: React.FC = () => {
           />
         )}
 
+        {state?.latestComplianceReport && (
+          <ComplianceReportCard report={state.latestComplianceReport} />
+        )}
+
         {state && allDocs.length === 0 ? (
           <SectionMessage appearance="information" title="No Linked Specifications">
-            <Text>
-              No matching Confluence ADRs or BA specs were found for labels (
-              {data?.settings.labels.join(', ')}). Click &quot;Add Spec&quot; to attach one
-              manually or adjust spaces in SpecGuard Project Settings.
-            </Text>
+            <Stack space="space.075">
+              {data?.settings.spaces.length === 0 ? (
+                <Text>
+                  No Confluence spaces are bound to {resolvedProject} yet. Open Project
+                  Settings → SpecGuard Settings to pick your Confluence spaces (or run
+                  1-Click Full Demo Setup), or click &quot;Add Spec&quot; above to
+                  attach a page manually.
+                </Text>
+              ) : (
+                <Text>
+                  No matching Confluence specs were found in spaces (
+                  {data?.settings.spaces.join(', ')}) for labels (
+                  {data?.settings.labels.join(', ')}). Click &quot;Add Spec&quot; to
+                  attach one manually or adjust labels/presets in SpecGuard Settings.
+                </Text>
+              )}
+            </Stack>
           </SectionMessage>
         ) : (
           <Stack space="space.100">
@@ -322,13 +350,14 @@ const IssuePanelApp: React.FC = () => {
                 conflicts={state?.conflicts ?? []}
                 docTitlesById={docTitlesById}
                 disabledRules={state?.disabledRules}
+                ruleWaivers={state?.ruleWaivers}
                 expanded={expandedIds.has(doc.pageId)}
                 busy={busy}
                 onToggleExpand={handleToggleExpand}
-                onToggleRule={(pageId, ruleType, ruleText, enabled) =>
+                onToggleRule={(pageId, ruleType, ruleText, enabled, reason) =>
                   void runRpcUpdate(
                     'toggleRule',
-                    { pageId, ruleType, ruleText, enabled },
+                    { pageId, ruleType, ruleText, enabled, reason },
                     'Failed to toggle rule.'
                   )
                 }
@@ -339,6 +368,12 @@ const IssuePanelApp: React.FC = () => {
             ))}
           </Stack>
         )}
+
+        <McpSetupModal
+          isOpen={showMcpModal}
+          issueKey={issueKey}
+          onClose={() => setShowMcpModal(false)}
+        />
       </Stack>
     </Box>
   );

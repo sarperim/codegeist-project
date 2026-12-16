@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { makeRuleKey } from '../../shared/rules';
 import type {
+  ComplianceCheckResult,
+  ComplianceReport,
   ConflictAlert,
   CustomTicketRule,
   IssueSpecState,
   MatchedDocResult,
   ProjectSettings,
+  RuleWaiverRecord,
 } from '../../shared/types';
 import { detectConflicts } from './conflictService';
 import {
@@ -67,7 +70,9 @@ export async function scanIssue(
     pinnedPageIds: existing?.pinnedPageIds ?? [],
     removedPageIds: existing?.removedPageIds ?? [],
     disabledRules: existing?.disabledRules,
+    ruleWaivers: existing?.ruleWaivers,
     customRules: existing?.customRules,
+    latestComplianceReport: existing?.latestComplianceReport,
     sourceHash,
     managedCommentId: existing?.managedCommentId,
     syncedTarget: existing?.syncedTarget ?? 'NONE',
@@ -108,6 +113,13 @@ export async function removeIssueDoc(
     existing?.resolvedConflictIds
   );
 
+  const nextWaivers = existing?.ruleWaivers
+    ? { ...existing.ruleWaivers }
+    : undefined;
+  if (nextWaivers) {
+    delete nextWaivers[pageId];
+  }
+
   let nextState: IssueSpecState = {
     issueKey: issueKey.toUpperCase(),
     projectKey,
@@ -117,7 +129,10 @@ export async function removeIssueDoc(
     pinnedPageIds,
     removedPageIds,
     disabledRules: existing?.disabledRules,
+    ruleWaivers:
+      nextWaivers && Object.keys(nextWaivers).length > 0 ? nextWaivers : undefined,
     customRules: existing?.customRules,
+    latestComplianceReport: existing?.latestComplianceReport,
     sourceHash: existing?.sourceHash ?? '',
     managedCommentId: existing?.managedCommentId,
     syncedTarget: existing?.syncedTarget ?? 'NONE',
@@ -260,7 +275,9 @@ export async function applyRovoAudit(
     pinnedPageIds: existing?.pinnedPageIds ?? [],
     removedPageIds: existing?.removedPageIds ?? [],
     disabledRules: existing?.disabledRules,
+    ruleWaivers: existing?.ruleWaivers,
     customRules: existing?.customRules,
+    latestComplianceReport: existing?.latestComplianceReport,
     sourceHash: computeSourceHash(issue),
     managedCommentId: existing?.managedCommentId,
     syncedTarget: existing?.syncedTarget ?? 'NONE',
@@ -299,7 +316,8 @@ export async function toggleIssueRule(
   pageId: string,
   ruleType: 'MUST' | 'MUST_NOT',
   ruleText: string,
-  enabled: boolean
+  enabled: boolean,
+  audit?: { reason?: string; accountId?: string; displayName?: string }
 ): Promise<IssueSpecState> {
   const existing = await getIssueState(issueKey);
   if (!existing) {
@@ -310,16 +328,37 @@ export async function toggleIssueRule(
 
   const key = makeRuleKey(ruleType, ruleText);
   const nextDisabled: Record<string, string[]> = { ...(existing.disabledRules ?? {}) };
+  const nextWaivers: Record<string, RuleWaiverRecord[]> = { ...(existing.ruleWaivers ?? {}) };
   const currentForPage = new Set(nextDisabled[pageId] ?? []);
+  const waiversForPage = (nextWaivers[pageId] ?? []).filter((w) => w.ruleKey !== key);
+
   if (enabled) {
     currentForPage.delete(key);
   } else {
     currentForPage.add(key);
+    waiversForPage.push({
+      ruleKey: key,
+      ruleType,
+      ruleText,
+      reason:
+        (audit?.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) ||
+        'Ticket exception granted',
+      waivedByAccountId: audit?.accountId ?? 'unknown',
+      waivedByName: audit?.displayName,
+      waivedAt: new Date().toISOString(),
+    });
   }
+
   if (currentForPage.size > 0) {
     nextDisabled[pageId] = Array.from(currentForPage);
   } else {
     delete nextDisabled[pageId];
+  }
+
+  if (waiversForPage.length > 0) {
+    nextWaivers[pageId] = waiversForPage;
+  } else {
+    delete nextWaivers[pageId];
   }
 
   const conflicts = detectConflicts(
@@ -332,7 +371,55 @@ export async function toggleIssueRule(
   let nextState: IssueSpecState = {
     ...existing,
     disabledRules: Object.keys(nextDisabled).length > 0 ? nextDisabled : undefined,
+    ruleWaivers: Object.keys(nextWaivers).length > 0 ? nextWaivers : undefined,
     conflicts,
+  };
+  nextState = await syncIssueToJira(nextState, settings);
+  return saveIssueState(issueKey, nextState);
+}
+
+export async function submitComplianceReport(
+  issueKey: string,
+  input: {
+    agentName?: string;
+    summary?: string;
+    checks: ComplianceCheckResult[];
+  }
+): Promise<IssueSpecState> {
+  let existing = await getIssueState(issueKey);
+  if (!existing) {
+    const scanned = await scanIssue(issueKey, undefined, {
+      force: true,
+      useUserContext: false,
+    });
+    existing = scanned.state;
+  }
+
+  const settings = await getProjectSettings(existing.projectKey);
+  const checks = input.checks.slice(0, 30);
+  const passCount = checks.filter((c) => c.status === 'PASS').length;
+  const failCount = checks.filter((c) => c.status === 'FAIL').length;
+  const waivedCount = checks.filter((c) => c.status === 'WAIVED').length;
+
+  const overallStatus: ComplianceReport['overallStatus'] =
+    failCount > 0 ? 'FAILED' : passCount > 0 ? 'PASSED' : 'PARTIAL';
+
+  const report: ComplianceReport = {
+    agentName: (input.agentName ?? 'Coding Agent').trim().slice(0, 80) || 'Coding Agent',
+    submittedAt: new Date().toISOString(),
+    summary:
+      (input.summary ?? '').replace(/\s+/g, ' ').trim().slice(0, 500) ||
+      `Verified ${checks.length} guardrail(s): ${passCount} passed, ${failCount} failed, ${waivedCount} waived.`,
+    overallStatus,
+    passCount,
+    failCount,
+    waivedCount,
+    checks,
+  };
+
+  let nextState: IssueSpecState = {
+    ...existing,
+    latestComplianceReport: report,
   };
   nextState = await syncIssueToJira(nextState, settings);
   return saveIssueState(issueKey, nextState);

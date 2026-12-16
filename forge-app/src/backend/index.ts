@@ -8,4 +8,5 @@ export {
   mcpGetGuardrails,
   mcpSearchSpecs,
   mcpGetChecklist,
+  mcpSubmitComplianceReport,
 } from './rovo/actions';

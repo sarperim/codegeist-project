@@ -77,6 +77,7 @@ modules:
         - mcp-get-issue-guardrails
         - mcp-search-specs
         - mcp-get-checklist
+        - mcp-submit-compliance-report
 
   action:
     - key: find-candidate-specs
@@ -161,6 +162,30 @@ modules:
           title: Issue Key
           type: string
           description: Jira issue key (e.g. PROJ-12)
+    - key: mcp-submit-compliance-report
+      name: Submit Compliance Report
+      function: mcp-submit-report-fn
+      actionVerb: UPDATE
+      description: Submits a coding agent self-verification report checking off each
+        MUST/MUST NOT rule with file paths or reasoning, syncing it to the Jira
+        ticket and SpecGuard panel.
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          description: Jira issue key (e.g. PROJ-12)
+        agentName:
+          title: Agent Name
+          type: string
+          description: Name of the coding agent (e.g. Claude Code, Cursor, Gemini)
+        summary:
+          title: Summary
+          type: string
+          description: Short summary of implementation and verification outcome
+        checksJson:
+          title: Checks JSON
+          type: string
+          description: JSON array of { ruleText, status ("PASS"|"FAIL"|"WAIVED"), evidence } objects
 
   function:
     - key: panel-resolver
@@ -181,6 +206,8 @@ modules:
       handler: backend/index.mcpSearchSpecs
     - key: mcp-get-checklist-fn
       handler: backend/index.mcpGetChecklist
+    - key: mcp-submit-report-fn
+      handler: backend/index.mcpSubmitComplianceReport
 
 resources:
   - key: issue-panel-ui
@@ -191,6 +218,7 @@ resources:
 permissions:
   scopes:
     - read:jira-work
+    - read:jira-user
     - write:jira-work
     - manage:jira-configuration
     - read:page:confluence

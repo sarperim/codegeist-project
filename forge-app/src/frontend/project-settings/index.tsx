@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { LABEL_PRESETS } from '../../shared/constants';
+import { formatUiError } from '../utils/formatError';
 import { invokeRpc } from '../utils/invokeRpc';
 import ForgeReconciler, {
   Box,
@@ -172,7 +174,35 @@ const ProjectSettingsApp: React.FC = () => {
     } catch (err) {
       setMessage({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to seed demo specs.',
+        text: formatUiError(err, 'Failed to seed demo specs.'),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleFullDemoSetup = async (): Promise<void> => {
+    if (!projectKey || !seedSpaceKey) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const docsRes = await invokeRpc<SeedDemoDocsResponse>('seedDemoDocs', {
+        projectKey,
+        spaceKey: seedSpaceKey,
+      });
+      setSpacesInput(docsRes.settings.spaces.join(', '));
+      const ticketsRes = await invokeRpc<SeedDemoTicketsResponse>('seedDemoTickets', {
+        projectKey,
+      });
+      setSeededTickets([...ticketsRes.created, ...ticketsRes.skipped]);
+      setMessage({
+        type: 'success',
+        text: `Full demo ready! Confluence "${docsRes.spaceKey}": ${docsRes.created.length} specs created (${docsRes.skipped.length} existed). Jira ${ticketsRes.projectKey}: ${ticketsRes.created.length} tickets created (${ticketsRes.skipped.length} existed).`,
+      });
+    } catch (err) {
+      setMessage({
+        type: 'error',
+        text: formatUiError(err, 'Failed to run 1-click full demo setup.'),
       });
     } finally {
       setSaving(false);
@@ -251,12 +281,23 @@ const ProjectSettingsApp: React.FC = () => {
           )}
         </Stack>
 
-        <Stack space="space.050">
+        <Stack space="space.075">
           <Label labelFor="labels-input">Confluence Discovery Labels (comma-separated)</Label>
+          <Inline space="space.050">
+            {LABEL_PRESETS.map((preset) => (
+              <Button
+                key={preset.id}
+                appearance="subtle"
+                onClick={() => setLabelsInput(preset.labels.join(', '))}
+              >
+                {preset.label}
+              </Button>
+            ))}
+          </Inline>
           <Textfield
             id="labels-input"
             name="labels"
-            placeholder="adr, ba-spec, architecture"
+            placeholder="adr, rfc, prd, ba-spec, architecture"
             value={labelsInput}
             onChange={(e) => setLabelsInput(String(e.target?.value ?? ''))}
           />
@@ -331,11 +372,18 @@ const ProjectSettingsApp: React.FC = () => {
               onChange={(opt) => setSeedSpaceKey(String(opt?.value ?? ''))}
             />
             <Button
+              appearance="primary"
+              isDisabled={saving || !seedSpaceKey}
+              onClick={handleFullDemoSetup}
+            >
+              1-Click Full Demo Setup (6 Specs + 3 Tickets)
+            </Button>
+            <Button
               appearance="default"
               isDisabled={saving || !seedSpaceKey}
               onClick={handleSeedDemoDocs}
             >
-              Seed 6 Demo ADR/BA Specs into Confluence
+              Seed 6 Demo Specs Only
             </Button>
           </Inline>
           <Text>

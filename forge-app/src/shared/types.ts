@@ -21,6 +21,33 @@ export interface CustomTicketRule {
   enabled: boolean;
 }
 
+export interface RuleWaiverRecord {
+  ruleKey: string;
+  ruleType: 'MUST' | 'MUST_NOT';
+  ruleText: string;
+  reason: string;
+  waivedByAccountId: string;
+  waivedByName?: string;
+  waivedAt: string;
+}
+
+export interface ComplianceCheckResult {
+  ruleText: string;
+  status: 'PASS' | 'FAIL' | 'WAIVED';
+  evidence: string;
+}
+
+export interface ComplianceReport {
+  agentName: string;
+  submittedAt: string;
+  summary: string;
+  overallStatus: 'PASSED' | 'FAILED' | 'PARTIAL';
+  passCount: number;
+  failCount: number;
+  waivedCount: number;
+  checks: ComplianceCheckResult[];
+}
+
 export interface MatchedDocResult {
   pageId: string;
   title: string;
@@ -58,7 +85,9 @@ export interface IssueSpecState {
   pinnedPageIds: string[];
   removedPageIds: string[];
   disabledRules?: Record<string, string[]>;
+  ruleWaivers?: Record<string, RuleWaiverRecord[]>;
   customRules?: CustomTicketRule[];
+  latestComplianceReport?: ComplianceReport;
   sourceHash: string;
   managedCommentId?: string;
   syncedTarget: SyncedTarget;
@@ -108,7 +137,11 @@ export interface McpGuardrailsResponse {
     docTitle: string;
     ruleType: 'MUST' | 'MUST_NOT';
     text: string;
+    reason?: string;
+    waivedBy?: string;
+    waivedAt?: string;
   }>;
+  latestComplianceReport?: ComplianceReport;
   staleSpecs: Array<{
     pageId: string;
     title: string;
@@ -200,4 +233,10 @@ export interface SeedDemoTicketsResponse {
   projectKey: string;
   created: SeedDemoTicketResult[];
   skipped: SeedDemoTicketResult[];
+}
+
+export interface McpSubmitComplianceResponse {
+  issueKey: string;
+  report: ComplianceReport;
+  syncedTarget: SyncedTarget;
 }

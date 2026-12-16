@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildMcpChecklistResponse,
   buildMcpGuardrailsResponse,
+  normalizeComplianceChecks,
 } from '../actions';
 import { sanitizeDocForStorage } from '../../services/kvsService';
 import { makeRuleKey } from '../../../shared/rules';
@@ -121,5 +122,56 @@ describe('rovo:mcp response builders', () => {
     const checklist = buildMcpChecklistResponse(state);
     expect(checklist.checklist.some((c) => c.requirement === 'Import Prisma Client')).toBe(false);
     expect(checklist.checklist.some((c) => c.requirement === 'Require correlationId header')).toBe(true);
+  });
+
+  it('includes auditable waiver metadata, latest compliance report, and normalizes submitted checks', () => {
+    const state = makeState();
+    const ruleKey = makeRuleKey('MUST_NOT', 'Import Prisma Client');
+    state.disabledRules = { '1001': [ruleKey] };
+    state.ruleWaivers = {
+      '1001': [
+        {
+          ruleKey,
+          ruleType: 'MUST_NOT',
+          ruleText: 'Import Prisma Client',
+          reason: 'Legacy migration script still reads Prisma types.',
+          waivedByAccountId: 'acc-123',
+          waivedByName: 'Sarp',
+          waivedAt: '2026-12-16T01:00:00.000Z',
+        },
+      ],
+    };
+    state.latestComplianceReport = {
+      agentName: 'Claude Code',
+      submittedAt: '2026-12-16T02:00:00.000Z',
+      summary: 'Verified all Drizzle repository rules.',
+      overallStatus: 'PASSED',
+      passCount: 1,
+      failCount: 0,
+      waivedCount: 1,
+      checks: [
+        {
+          ruleText: 'Use Drizzle ORM repositories',
+          status: 'PASS',
+          evidence: 'src/db/repositories/subscriptionRepo.ts',
+        },
+      ],
+    };
+
+    const guardrails = buildMcpGuardrailsResponse(state);
+    expect(guardrails.waivedRules[0].reason).toContain('Legacy migration script');
+    expect(guardrails.waivedRules[0].waivedBy).toBe('Sarp');
+    expect(guardrails.latestComplianceReport?.overallStatus).toBe('PASSED');
+
+    const normalized = normalizeComplianceChecks(
+      JSON.stringify([
+        { ruleText: 'Rule A', status: 'pass', evidence: 'src/a.ts' },
+        { requirement: 'Rule B', status: 'FAIL', reasoning: 'Missing header check' },
+      ])
+    );
+    expect(normalized).toEqual([
+      { ruleText: 'Rule A', status: 'PASS', evidence: 'src/a.ts' },
+      { ruleText: 'Rule B', status: 'FAIL', evidence: 'Missing header check' },
+    ]);
   });
 });
