@@ -15,6 +15,7 @@ import {
 import { buildHubOverview } from '../services/hubService';
 import {
   getIssueMetadataByKeys,
+  listRecentJiraIssueKeys,
   listRecentOpenProjectIssues,
 } from '../services/jiraApiService';
 import { getProjectSettings, listAllIssueStates } from '../services/kvsService';
@@ -127,9 +128,7 @@ async function buildEnrichedHubOverview(
       enrichAllStatesWithLiveVersions(states),
       getIssueMetadataByKeys(allIssueKeys),
       fetchCatalogForHub(states, projectKey),
-      targetRiskProject
-        ? listRecentOpenProjectIssues(targetRiskProject, 30)
-        : Promise.resolve([]),
+      listRecentOpenProjectIssues(targetRiskProject, 30),
     ]);
 
   return buildHubOverview(enriched, projectKey, {
@@ -194,23 +193,40 @@ resolver.define('resyncSpecTickets', async (req): Promise<HubOverviewResponse> =
 resolver.define('resyncAllTickets', async (req): Promise<HubOverviewResponse> => {
   const { projectKey } = (req.payload ?? {}) as { projectKey?: string };
   const normalizedProject = projectKey?.trim().toUpperCase();
-  const states = await listAllIssueStates(100);
-  const scoped = (
-    normalizedProject
-      ? states.filter((s) => s.projectKey.toUpperCase() === normalizedProject)
-      : states
-  ).slice(0, 15);
+  const [states, recentIssues] = await Promise.all([
+    listAllIssueStates(100),
+    listRecentJiraIssueKeys(normalizedProject, 15),
+  ]);
+
+  const targetByKey = new Map<string, { issueKey: string; projectKey: string }>();
+  for (const s of states) {
+    if (normalizedProject && s.projectKey.toUpperCase() !== normalizedProject) {
+      continue;
+    }
+    targetByKey.set(s.issueKey.toUpperCase(), {
+      issueKey: s.issueKey,
+      projectKey: s.projectKey,
+    });
+  }
+  for (const recent of recentIssues) {
+    const key = recent.issueKey.toUpperCase();
+    if (!targetByKey.has(key)) {
+      targetByKey.set(key, recent);
+    }
+  }
+
+  const scoped = Array.from(targetByKey.values()).slice(0, 15);
 
   for (let i = 0; i < scoped.length; i += 5) {
     const batch = scoped.slice(i, i + 5);
     await Promise.allSettled(
-      batch.map((state) =>
-        scanIssue(state.issueKey, state.projectKey, {
+      batch.map((target) =>
+        scanIssue(target.issueKey, target.projectKey, {
           force: true,
           useUserContext: false,
           preserveRovo: true,
         }).catch((err) => {
-          console.warn(`Hub bulk resync failed for ${state.issueKey}:`, err);
+          console.warn(`Hub bulk resync failed for ${target.issueKey}:`, err);
         })
       )
     );

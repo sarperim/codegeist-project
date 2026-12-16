@@ -751,7 +751,7 @@ export async function createTechDebtFollowUpTicket(params: {
 }
 
 export async function listRecentOpenProjectIssues(
-  projectKey: string,
+  projectKey?: string,
   maxResults = 30
 ): Promise<
   Array<{
@@ -763,15 +763,14 @@ export async function listRecentOpenProjectIssues(
     statusCategory?: IssueStatusCategory;
   }>
 > {
-  const normalizedProject = projectKey.trim().toUpperCase();
-  if (!normalizedProject) {
-    return [];
-  }
+  const normalizedProject = projectKey?.trim().toUpperCase();
 
   try {
-    const jql = `project = "${normalizedProject}" AND statusCategory != Done ORDER BY updated DESC`;
+    const jql = normalizedProject
+      ? `project = "${normalizedProject}" AND statusCategory != Done ORDER BY updated DESC`
+      : 'statusCategory != Done ORDER BY updated DESC';
     const res = await api.asApp().requestJira(
-      route`/rest/api/3/search/jql?jql=${jql}&fields=summary,description,status&maxResults=${maxResults}`
+      route`/rest/api/3/search/jql?jql=${jql}&fields=summary,description,status,project&maxResults=${maxResults}`
     );
     if (!res.ok) {
       return [];
@@ -782,6 +781,7 @@ export async function listRecentOpenProjectIssues(
         fields?: {
           summary?: string;
           description?: unknown;
+          project?: { key?: string };
           status?: {
             name?: string;
             statusCategory?: { key?: string };
@@ -793,13 +793,47 @@ export async function listRecentOpenProjectIssues(
       .filter((i): i is NonNullable<typeof i> & { key: string } => Boolean(i.key))
       .map((i) => ({
         issueKey: i.key,
-        projectKey: normalizedProject,
+        projectKey:
+          i.fields?.project?.key ?? normalizedProject ?? i.key.split('-')[0],
         summary: i.fields?.summary ?? '',
         descriptionText: extractTextFromAdf(i.fields?.description),
         statusName: i.fields?.status?.name,
         statusCategory: i.fields?.status?.statusCategory?.key
           ? normalizeStatusCategory(i.fields.status.statusCategory.key)
           : undefined,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export async function listRecentJiraIssueKeys(
+  projectKey?: string,
+  maxResults = 15
+): Promise<Array<{ issueKey: string; projectKey: string }>> {
+  const normalizedProject = projectKey?.trim().toUpperCase();
+  try {
+    const jql = normalizedProject
+      ? `project = "${normalizedProject}" ORDER BY updated DESC`
+      : 'ORDER BY updated DESC';
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/search/jql?jql=${jql}&fields=project&maxResults=${maxResults}`
+    );
+    if (!res.ok) {
+      return [];
+    }
+    const data = (await res.json()) as {
+      issues?: Array<{
+        key?: string;
+        fields?: { project?: { key?: string } };
+      }>;
+    };
+    return (data.issues ?? [])
+      .filter((i): i is NonNullable<typeof i> & { key: string } => Boolean(i.key))
+      .map((i) => ({
+        issueKey: i.key,
+        projectKey:
+          i.fields?.project?.key ?? normalizedProject ?? i.key.split('-')[0],
       }));
   } catch {
     return [];

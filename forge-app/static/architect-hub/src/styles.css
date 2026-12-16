@@ -147,12 +147,12 @@ body {
 
 .sg-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
 }
 
 .sg-kpi-card {
-  padding: 12px 14px;
+  padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--ds-border, #091e4224);
   background: var(--ds-surface-sunken, #f7f8f9);
