@@ -64,6 +64,7 @@ export async function scanIssue(
   let nextState: IssueSpecState = {
     issueKey: issue.issueKey,
     projectKey,
+    issueSummary: issue.summary || existing?.issueSummary,
     docs: mergedDocs,
     conflicts,
     resolvedConflictIds: existing?.resolvedConflictIds,
@@ -123,6 +124,7 @@ export async function removeIssueDoc(
   let nextState: IssueSpecState = {
     issueKey: issueKey.toUpperCase(),
     projectKey,
+    issueSummary: existing?.issueSummary,
     docs,
     conflicts,
     resolvedConflictIds: existing?.resolvedConflictIds,
@@ -180,6 +182,7 @@ export async function pinIssueDoc(
   let nextState: IssueSpecState = {
     issueKey: issueKey.toUpperCase(),
     projectKey,
+    issueSummary: existing?.issueSummary,
     docs,
     conflicts,
     resolvedConflictIds: existing?.resolvedConflictIds,
@@ -269,6 +272,7 @@ export async function applyRovoAudit(
   let nextState: IssueSpecState = {
     issueKey: issue.issueKey,
     projectKey,
+    issueSummary: issue.summary || existing?.issueSummary,
     docs: mergedDocs,
     conflicts,
     resolvedConflictIds: undefined,

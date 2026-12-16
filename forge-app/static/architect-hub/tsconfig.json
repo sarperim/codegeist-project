@@ -13,5 +13,10 @@
     "resolveJsonModule": true,
     "isolatedModules": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "../../src/shared/types.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "../../src/shared/types.ts",
+    "../../src/shared/governanceReport.ts"
+  ]
 }

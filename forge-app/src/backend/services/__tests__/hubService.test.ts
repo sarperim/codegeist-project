@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatExecutiveGovernanceReport } from '../../../shared/governanceReport';
 import { makeRuleKey } from '../../../shared/rules';
 import type { IssueSpecState } from '../../../shared/types';
 import {
@@ -143,6 +144,49 @@ describe('hubService', () => {
     expect(overview.specs[0].hasDrift).toBe(true);
     expect(overview.waivers[0].waivedBy).toBe('Sarp');
     expect(overview.complianceReports[0].agentName).toBe('Claude Code');
+    expect(overview.conflictQueue).toHaveLength(1);
+    expect(overview.conflictQueue[0].issueKey).toBe('PROJ-1');
+    expect(overview.ruleStats).toEqual({
+      activeRulesEnforced: 3,
+      waivedRulesCount: 1,
+      customRulesCount: 0,
+      agentChecksPassed: 1,
+    });
+    expect(overview.tickets.find((t) => t.issueKey === 'PROJ-1')?.linkedSpecs).toHaveLength(2);
+
+    const enriched = buildHubOverview(sampleStates(), undefined, {
+      issueSummaries: { 'PROJ-1': 'Add webhook endpoint' },
+      catalogCandidates: [
+        {
+          pageId: '101',
+          title: 'ADR-003: Webhook Endpoints',
+          spaceKey: 'ENG',
+          url: 'https://example.atlassian.net/wiki/101',
+          labels: ['adr'],
+          plainText: 'Webhook rules',
+        },
+        {
+          pageId: '199',
+          title: 'ADR-005: RFC 7807 Problem Details',
+          spaceKey: 'ENG',
+          url: 'https://example.atlassian.net/wiki/199',
+          labels: ['adr'],
+          plainText: 'Error format',
+        },
+      ],
+    });
+    expect(enriched.tickets.find((t) => t.issueKey === 'PROJ-1')?.issueSummary).toBe(
+      'Add webhook endpoint'
+    );
+    expect(enriched.unlinkedSpecs).toHaveLength(1);
+    expect(enriched.unlinkedSpecs[0].pageId).toBe('199');
+
+    const reportMd = formatExecutiveGovernanceReport(enriched);
+    expect(reportMd).toContain('# SpecGuard Executive Governance Report');
+    expect(reportMd).toContain('**Compliance Score:** 50%');
+    expect(reportMd).toContain('GraphQL vs REST conflict');
+    expect(reportMd).toContain('By Sarp on 2026-12-16');
+    expect(reportMd).toContain('Claude Code');
 
     const opsOnly = buildHubOverview(sampleStates(), 'ops');
     expect(opsOnly.tickets).toHaveLength(1);
