@@ -6,6 +6,8 @@ import {
 } from '../../shared/constants';
 import { markdownToAdf } from '../../shared/formatting';
 import type {
+  CreateRemediationResponse,
+  IssueStatusCategory,
   JiraIssueData,
   MatchedDocResult,
   SeedDemoTicketResult,
@@ -50,13 +52,26 @@ export function extractTextFromAdf(node: unknown): string {
   return parts.join(sep).replace(/\n{3,}/g, '\n\n').trim();
 }
 
+export interface JiraIssueMetadata {
+  summary?: string;
+  statusName?: string;
+  statusCategory?: IssueStatusCategory;
+}
+
+export function normalizeStatusCategory(key?: string): IssueStatusCategory {
+  const normalized = (key ?? '').toLowerCase();
+  if (normalized === 'done') return 'done';
+  if (normalized === 'indeterminate') return 'indeterminate';
+  return 'new';
+}
+
 export async function getIssue(
   issueKey: string,
   _useUserContext = false
 ): Promise<JiraIssueData> {
   const client = api.asApp();
   const res = await client.requestJira(
-    route`/rest/api/3/issue/${issueKey}?fields=summary,description,labels,components,project`
+    route`/rest/api/3/issue/${issueKey}?fields=summary,description,labels,components,project,status`
   );
 
   if (!res.ok) {
@@ -72,6 +87,10 @@ export async function getIssue(
       labels?: string[];
       components?: Array<{ name?: string }>;
       project?: { key?: string };
+      status?: {
+        name?: string;
+        statusCategory?: { key?: string };
+      };
     };
   };
 
@@ -82,6 +101,10 @@ export async function getIssue(
     descriptionText: extractTextFromAdf(data.fields.description),
     labels: data.fields.labels ?? [],
     components: (data.fields.components ?? []).map((c) => c.name ?? '').filter(Boolean),
+    statusName: data.fields.status?.name,
+    statusCategory: data.fields.status?.statusCategory?.key
+      ? normalizeStatusCategory(data.fields.status.statusCategory.key)
+      : undefined,
   };
 }
 
@@ -437,9 +460,9 @@ export async function getJiraUserDisplayName(
   }
 }
 
-export async function getIssueSummariesByKeys(
+export async function getIssueMetadataByKeys(
   issueKeys: string[]
-): Promise<Record<string, string>> {
+): Promise<Record<string, JiraIssueMetadata>> {
   const validKeys = Array.from(
     new Set(
       issueKeys
@@ -455,22 +478,133 @@ export async function getIssueSummariesByKeys(
   try {
     const jql = `key in (${validKeys.join(',')})`;
     const res = await api.asApp().requestJira(
-      route`/rest/api/3/search/jql?jql=${jql}&fields=summary&maxResults=100`
+      route`/rest/api/3/search/jql?jql=${jql}&fields=summary,status&maxResults=100`
     );
     if (!res.ok) {
       return {};
     }
     const data = (await res.json()) as {
-      issues?: Array<{ key?: string; fields?: { summary?: string } }>;
+      issues?: Array<{
+        key?: string;
+        fields?: {
+          summary?: string;
+          status?: {
+            name?: string;
+            statusCategory?: { key?: string };
+          };
+        };
+      }>;
     };
-    const map: Record<string, string> = {};
+    const map: Record<string, JiraIssueMetadata> = {};
     for (const issue of data.issues ?? []) {
-      if (issue.key && issue.fields?.summary) {
-        map[issue.key] = issue.fields.summary;
+      if (issue.key) {
+        map[issue.key] = {
+          summary: issue.fields?.summary,
+          statusName: issue.fields?.status?.name,
+          statusCategory: issue.fields?.status?.statusCategory?.key
+            ? normalizeStatusCategory(issue.fields.status.statusCategory.key)
+            : undefined,
+        };
       }
     }
     return map;
   } catch {
     return {};
   }
+}
+
+export async function getIssueSummariesByKeys(
+  issueKeys: string[]
+): Promise<Record<string, string>> {
+  const metadata = await getIssueMetadataByKeys(issueKeys);
+  const map: Record<string, string> = {};
+  for (const [key, meta] of Object.entries(metadata)) {
+    if (meta.summary) {
+      map[key] = meta.summary;
+    }
+  }
+  return map;
+}
+
+export async function createDriftRemediationTicket(params: {
+  projectKey: string;
+  sourceIssueKey: string;
+  sourceIssueSummary?: string;
+  specTitle: string;
+  specUrl: string;
+  fromVersion: number;
+  toVersion: number;
+  addedMust: string[];
+  removedMust: string[];
+  addedMustNot: string[];
+  removedMustNot: string[];
+  affectedFiles: string[];
+}): Promise<CreateRemediationResponse> {
+  const normalizedProject = params.projectKey.trim().toUpperCase();
+  const issueTypeField = await resolveDefaultIssueTypeId(normalizedProject);
+  const summary = `Spec Drift Remediation: ${params.sourceIssueKey} — ${params.specTitle} (v${params.fromVersion} → v${params.toVersion})`.slice(
+    0,
+    240
+  );
+
+  const lines: string[] = [
+    `# Shipped Feature Drift Remediation`,
+    `- **Impacted Ticket:** ${params.sourceIssueKey}${params.sourceIssueSummary ? ` (${params.sourceIssueSummary})` : ''}`,
+    `- **Updated Specification:** ${params.specTitle} (\`v${params.fromVersion}\` -> \`v${params.toVersion}\`)`,
+    params.specUrl ? `- **Confluence URL:** ${params.specUrl}` : '',
+    '',
+    '## Requirement Changes Since Implementation',
+  ].filter(Boolean);
+
+  for (const r of params.addedMust) lines.push(`- **+ Added MUST:** ${r}`);
+  for (const r of params.addedMustNot) lines.push(`- **+ Added MUST NOT:** ${r}`);
+  for (const r of params.removedMust) lines.push(`- **- Removed MUST:** ${r}`);
+  for (const r of params.removedMustNot) lines.push(`- **- Removed MUST NOT:** ${r}`);
+
+  if (
+    params.addedMust.length === 0 &&
+    params.addedMustNot.length === 0 &&
+    params.removedMust.length === 0 &&
+    params.removedMustNot.length === 0
+  ) {
+    lines.push('- *(Confluence page version incremented; review updated prose for subtle changes.)*');
+  }
+
+  if (params.affectedFiles.length > 0) {
+    lines.push('', '## Previously Verified Code / Evidence');
+    for (const file of params.affectedFiles) {
+      lines.push(`- \`${file}\``);
+    }
+  }
+
+  lines.push(
+    '',
+    '## Next Steps',
+    '- Review the updated Confluence spec and update the shipped implementation accordingly.',
+    '- Re-run coding agent verification and call `submit-compliance-report` once remediated.'
+  );
+
+  const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fields: {
+        project: { key: normalizedProject },
+        issuetype: issueTypeField,
+        summary,
+        description: markdownToAdf(lines.join('\n')),
+        labels: ['specguard-drift', 'remediation'],
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(
+      `Failed to create remediation ticket (${res.status}): ${err.slice(0, 300)}`
+    );
+  }
+
+  const created = (await res.json()) as { key: string };
+  return { createdKey: created.key, summary };
 }

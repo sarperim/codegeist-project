@@ -1,6 +1,7 @@
 import Resolver from '@forge/resolver';
 import { formatAgentContextMarkdown } from '../../shared/formatting';
 import type {
+  CreateRemediationResponse,
   IssueSpecState,
   PanelStateResponse,
   ProjectSettings,
@@ -12,6 +13,7 @@ import { getIssueState, getProjectSettings } from '../services/kvsService';
 import { classifyDocType, detectLifecycleStatus } from '../services/scoringService';
 import {
   addCustomIssueRule,
+  createRemediationForDrift,
   deleteCustomIssueRule,
   dismissOutdatedDocs,
   enrichStaleVersions,
@@ -50,7 +52,7 @@ resolver.define('getIssueState', async (req): Promise<PanelStateResponse> => {
   if (existing) {
     const [settings, enriched] = await Promise.all([
       getProjectSettings(resolvedProject),
-      enrichStaleVersions(existing),
+      enrichStaleVersions(existing, { fetchStatus: true, computeDiffs: true }),
     ]);
     return buildPanelResponse(enriched, settings);
   }
@@ -245,5 +247,20 @@ resolver.define('resolveConflict', async (req): Promise<PanelStateResponse> => {
   const settings = await getProjectSettings(state.projectKey);
   return buildPanelResponse(state, settings);
 });
+
+resolver.define(
+  'createDriftRemediation',
+  async (req): Promise<CreateRemediationResponse> => {
+    const { issueKey, projectKey, pageId } = (req.payload ?? {}) as {
+      issueKey?: string;
+      projectKey?: string;
+      pageId?: string;
+    };
+    if (!issueKey || !pageId) {
+      throw new Error('issueKey and pageId are required');
+    }
+    return createRemediationForDrift(issueKey, projectKey, pageId);
+  }
+);
 
 export const panelHandler = resolver.getDefinitions();

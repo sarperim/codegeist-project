@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { makeRuleKey } from '../../shared/rules';
+import {
+  computeSpecDriftDiff,
+  hasDocDrift,
+  makeRuleKey,
+} from '../../shared/rules';
 import type {
   ComplianceCheckResult,
   ComplianceReport,
   ConflictAlert,
+  CreateRemediationResponse,
   CustomTicketRule,
   IssueSpecState,
   MatchedDocResult,
@@ -16,7 +21,11 @@ import {
   getPageById,
   searchCandidatePages,
 } from './confluenceService';
-import { getIssue } from './jiraApiService';
+import {
+  createDriftRemediationTicket,
+  getIssue,
+  getIssueMetadataByKeys,
+} from './jiraApiService';
 import { syncIssueToJira } from './jiraSyncService';
 import {
   getIssueState,
@@ -24,7 +33,11 @@ import {
   saveIssueState,
 } from './kvsService';
 import { computeSourceHash, mergeIssueDocs } from './mergeService';
-import { evaluateSingleCandidate, scoreCandidates } from './scoringService';
+import {
+  evaluateSingleCandidate,
+  extractRules,
+  scoreCandidates,
+} from './scoringService';
 
 export async function scanIssue(
   issueKey: string,
@@ -43,6 +56,17 @@ export async function scanIssue(
   const sourceHash = computeSourceHash(issue);
 
   if (!options?.force && existing && existing.sourceHash === sourceHash) {
+    if (
+      issue.statusName !== existing.issueStatusName ||
+      issue.statusCategory !== existing.issueStatusCategory
+    ) {
+      const updated = await saveIssueState(issue.issueKey, {
+        ...existing,
+        issueStatusName: issue.statusName,
+        issueStatusCategory: issue.statusCategory,
+      });
+      return { state: updated, settings, skipped: true };
+    }
     return { state: existing, settings, skipped: true };
   }
 
@@ -65,6 +89,8 @@ export async function scanIssue(
     issueKey: issue.issueKey,
     projectKey,
     issueSummary: issue.summary || existing?.issueSummary,
+    issueStatusName: issue.statusName ?? existing?.issueStatusName,
+    issueStatusCategory: issue.statusCategory ?? existing?.issueStatusCategory,
     docs: mergedDocs,
     conflicts,
     resolvedConflictIds: existing?.resolvedConflictIds,
@@ -125,6 +151,8 @@ export async function removeIssueDoc(
     issueKey: issueKey.toUpperCase(),
     projectKey,
     issueSummary: existing?.issueSummary,
+    issueStatusName: existing?.issueStatusName,
+    issueStatusCategory: existing?.issueStatusCategory,
     docs,
     conflicts,
     resolvedConflictIds: existing?.resolvedConflictIds,
@@ -183,6 +211,8 @@ export async function pinIssueDoc(
     issueKey: issueKey.toUpperCase(),
     projectKey,
     issueSummary: existing?.issueSummary,
+    issueStatusName: existing?.issueStatusName,
+    issueStatusCategory: existing?.issueStatusCategory,
     docs,
     conflicts,
     resolvedConflictIds: existing?.resolvedConflictIds,
@@ -273,6 +303,8 @@ export async function applyRovoAudit(
     issueKey: issue.issueKey,
     projectKey,
     issueSummary: issue.summary || existing?.issueSummary,
+    issueStatusName: issue.statusName ?? existing?.issueStatusName,
+    issueStatusCategory: issue.statusCategory ?? existing?.issueStatusCategory,
     docs: mergedDocs,
     conflicts,
     resolvedConflictIds: undefined,
@@ -294,20 +326,86 @@ export async function applyRovoAudit(
 }
 
 export async function enrichStaleVersions(
-  state: IssueSpecState
+  state: IssueSpecState,
+  options?: { fetchStatus?: boolean; computeDiffs?: boolean }
 ): Promise<IssueSpecState> {
-  if (state.docs.length === 0) {
+  if (state.docs.length === 0 && !options?.fetchStatus) {
     return state;
   }
+
+  let nextStatusName = state.issueStatusName;
+  let nextStatusCategory = state.issueStatusCategory;
+  let changed = false;
+
   try {
-    const versions = await getLatestPageVersions(state.docs.map((d) => d.pageId));
-    return {
+    const [versions, metaMap] = await Promise.all([
+      state.docs.length > 0
+        ? getLatestPageVersions(state.docs.map((d) => d.pageId))
+        : Promise.resolve({} as Record<string, number>),
+      options?.fetchStatus
+        ? getIssueMetadataByKeys([state.issueKey])
+        : Promise.resolve({} as Record<string, { statusName?: string; statusCategory?: IssueSpecState['issueStatusCategory'] }>),
+    ]);
+
+    const meta = metaMap[state.issueKey.toUpperCase()];
+    if (meta) {
+      if (meta.statusName && meta.statusName !== nextStatusName) {
+        nextStatusName = meta.statusName;
+        changed = true;
+      }
+      if (meta.statusCategory && meta.statusCategory !== nextStatusCategory) {
+        nextStatusCategory = meta.statusCategory;
+        changed = true;
+      }
+    }
+
+    const updatedDocs = await Promise.all(
+      state.docs.map(async (doc, idx) => {
+        const latestVer = versions[doc.pageId] ?? doc.latestPageVersion;
+        if (latestVer && latestVer !== doc.latestPageVersion) {
+          changed = true;
+        }
+        const candidateDoc: MatchedDocResult = {
+          ...doc,
+          latestPageVersion: latestVer,
+        };
+
+        if (
+          options?.computeDiffs &&
+          idx < 3 &&
+          hasDocDrift(candidateDoc) &&
+          candidateDoc.driftDiff?.toVersion !== latestVer
+        ) {
+          try {
+            const page = await getPageById(doc.pageId, false);
+            if (page && latestVer) {
+              const rules = extractRules(page.plainText, page.title);
+              changed = true;
+              return {
+                ...candidateDoc,
+                driftDiff: computeSpecDriftDiff(doc, rules, latestVer),
+              };
+            }
+          } catch (diffErr) {
+            console.warn(`Drift diff fetch failed for ${doc.pageId}:`, diffErr);
+          }
+        }
+
+        return candidateDoc;
+      })
+    );
+
+    const nextState: IssueSpecState = {
       ...state,
-      docs: state.docs.map((doc) => ({
-        ...doc,
-        latestPageVersion: versions[doc.pageId] ?? doc.latestPageVersion,
-      })),
+      issueStatusName: nextStatusName,
+      issueStatusCategory: nextStatusCategory,
+      docs: updatedDocs,
     };
+
+    if (changed) {
+      return await saveIssueState(state.issueKey, nextState);
+    }
+    return nextState;
   } catch (err) {
     console.warn('Stale version check warning:', err);
     return state;
@@ -408,6 +506,13 @@ export async function submitComplianceReport(
   const overallStatus: ComplianceReport['overallStatus'] =
     failCount > 0 ? 'FAILED' : passCount > 0 ? 'PASSED' : 'PARTIAL';
 
+  const verifiedSpecVersions: Record<string, number> = {};
+  for (const doc of existing.docs) {
+    if (doc.pageVersion) {
+      verifiedSpecVersions[doc.pageId] = doc.pageVersion;
+    }
+  }
+
   const report: ComplianceReport = {
     agentName: (input.agentName ?? 'Coding Agent').trim().slice(0, 80) || 'Coding Agent',
     submittedAt: new Date().toISOString(),
@@ -419,6 +524,8 @@ export async function submitComplianceReport(
     failCount,
     waivedCount,
     checks,
+    verifiedSpecVersions:
+      Object.keys(verifiedSpecVersions).length > 0 ? verifiedSpecVersions : undefined,
   };
 
   let nextState: IssueSpecState = {
@@ -527,6 +634,9 @@ export async function addCustomIssueRule(
   let nextState: IssueSpecState = {
     issueKey: issueKey.toUpperCase(),
     projectKey,
+    issueSummary: existing?.issueSummary,
+    issueStatusName: existing?.issueStatusName,
+    issueStatusCategory: existing?.issueStatusCategory,
     docs: existing?.docs ?? [],
     conflicts: existing?.conflicts ?? [],
     pinnedPageIds: existing?.pinnedPageIds ?? [],
@@ -588,4 +698,60 @@ export async function deleteCustomIssueRule(
   };
   nextState = await syncIssueToJira(nextState, settings);
   return saveIssueState(issueKey, nextState);
+}
+
+export async function createRemediationForDrift(
+  issueKey: string,
+  projectKeyHint: string | undefined,
+  pageId: string
+): Promise<CreateRemediationResponse> {
+  const existing = await getIssueState(issueKey);
+  if (!existing) {
+    throw new Error(`No SpecGuard state found for ${issueKey}.`);
+  }
+  const doc = existing.docs.find((d) => d.pageId === pageId);
+  if (!doc) {
+    throw new Error(`Spec ${pageId} is not linked to ${issueKey}.`);
+  }
+
+  let diff = doc.driftDiff;
+  if (!diff && hasDocDrift(doc)) {
+    try {
+      const page = await getPageById(doc.pageId, false);
+      if (page) {
+        const rules = extractRules(page.plainText, page.title);
+        diff = computeSpecDriftDiff(
+          doc,
+          rules,
+          doc.latestPageVersion ?? page.pageVersion ?? (doc.pageVersion ?? 1) + 1
+        );
+      }
+    } catch {
+      // Proceed without diff details if page fetch fails
+    }
+  }
+
+  const affectedFiles = Array.from(
+    new Set(
+      (existing.latestComplianceReport?.checks ?? [])
+        .map((c) => c.evidence?.trim())
+        .filter((ev): ev is string => Boolean(ev))
+    )
+  ).slice(0, 5);
+
+  const projectKey = (projectKeyHint ?? existing.projectKey).toUpperCase();
+  return createDriftRemediationTicket({
+    projectKey,
+    sourceIssueKey: existing.issueKey,
+    sourceIssueSummary: existing.issueSummary,
+    specTitle: doc.title,
+    specUrl: doc.url,
+    fromVersion: diff?.fromVersion ?? doc.pageVersion ?? 1,
+    toVersion: diff?.toVersion ?? doc.latestPageVersion ?? (doc.pageVersion ?? 1) + 1,
+    addedMust: diff?.addedMust ?? [],
+    removedMust: diff?.removedMust ?? [],
+    addedMustNot: diff?.addedMustNot ?? [],
+    removedMustNot: diff?.removedMustNot ?? [],
+    affectedFiles,
+  });
 }

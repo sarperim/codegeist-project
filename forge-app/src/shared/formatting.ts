@@ -2,6 +2,10 @@ import { MANAGED_COMMENT_FOOTER } from './constants';
 import {
   getConflictingRuleMapForDoc,
   getEffectiveDocRules,
+  hasDocDrift,
+  hasRuleLevelChanges,
+  isComplianceReportOutdated,
+  isTicketImplemented,
   makeRuleKey,
 } from './rules';
 import type { ConflictAlert, IssueSpecState, MatchedDocResult } from './types';
@@ -61,9 +65,9 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
   const deprecatedDocs = state.docs.filter(
     (d) => d.lifecycleStatus === 'DEPRECATED' || d.lifecycleStatus === 'SUPERSEDED'
   );
-  const staleDocs = state.docs.filter(
-    (d) => d.latestPageVersion && d.pageVersion && d.latestPageVersion > d.pageVersion
-  );
+  const staleDocs = state.docs.filter((d) => hasDocDrift(d));
+  const implemented = isTicketImplemented(state);
+  const reportOutdated = isComplianceReportOutdated(state);
   const enabledCustomRules = (state.customRules ?? []).filter((r) => r.enabled);
 
   const waivedEntries: Array<{
@@ -143,9 +147,29 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
       );
     }
     for (const doc of staleDocs) {
-      lines.push(
-        `- **[STALE SPEC]** (Spec Drift Detected) \`${doc.title}\` (Page ID: \`${doc.pageId}\`) was updated in Confluence (\`v${doc.pageVersion}\` -> \`v${doc.latestPageVersion}\`). Re-scan before coding.`
-      );
+      if (implemented) {
+        lines.push(
+          `- **[SHIPPED SPEC DRIFT]** \`${doc.title}\` (Page ID: \`${doc.pageId}\`) changed in Confluence (\`v${doc.pageVersion}\` -> \`v${doc.latestPageVersion}\`) AFTER this ticket was implemented/verified. Review changed rules and update shipped code.`
+        );
+      } else {
+        lines.push(
+          `- **[STALE SPEC]** (Spec Drift Detected) \`${doc.title}\` (Page ID: \`${doc.pageId}\`) was updated in Confluence (\`v${doc.pageVersion}\` -> \`v${doc.latestPageVersion}\`). Re-scan before coding.`
+        );
+      }
+      if (doc.driftDiff && hasRuleLevelChanges(doc.driftDiff)) {
+        for (const r of doc.driftDiff.addedMust) {
+          lines.push(`  - \`+ MUST:\` ${r}`);
+        }
+        for (const r of doc.driftDiff.addedMustNot) {
+          lines.push(`  - \`+ MUST NOT:\` ${r}`);
+        }
+        for (const r of doc.driftDiff.removedMust) {
+          lines.push(`  - \`- MUST (removed):\` ${r}`);
+        }
+        for (const r of doc.driftDiff.removedMustNot) {
+          lines.push(`  - \`- MUST NOT (removed):\` ${r}`);
+        }
+      }
     }
     for (const conflict of state.conflicts) {
       lines.push(
@@ -184,10 +208,13 @@ export function formatAgentContextMarkdown(state: IssueSpecState): string {
 
   if (state.latestComplianceReport) {
     const rep = state.latestComplianceReport;
+    const outdatedSuffix = reportOutdated
+      ? ' *(OUTDATED — spec changed after verification)*'
+      : '';
     lines.push(
       '',
       '## Latest Agent Compliance Report',
-      `- **Status:** \`${rep.overallStatus}\` | **Agent:** ${rep.agentName} | **Date:** ${rep.submittedAt.slice(0, 10)} | **Counts:** ${rep.passCount} PASS, ${rep.failCount} FAIL, ${rep.waivedCount} WAIVED`,
+      `- **Status:** \`${rep.overallStatus}\`${outdatedSuffix} | **Agent:** ${rep.agentName} | **Date:** ${rep.submittedAt.slice(0, 10)} | **Counts:** ${rep.passCount} PASS, ${rep.failCount} FAIL, ${rep.waivedCount} WAIVED`,
       `- **Summary:** ${rep.summary}`
     );
     for (const check of rep.checks) {

@@ -124,7 +124,7 @@ export const DependencyMap: React.FC<DependencyMapProps> = ({
   interface GraphEdge {
     pageId: string;
     issueKey: string;
-    kind: 'CONFLICT' | 'DRIFT' | 'VERIFIED' | 'ACTIVE';
+    kind: 'CONFLICT' | 'SHIPPED_DRIFT' | 'DRIFT' | 'VERIFIED' | 'ACTIVE';
   }
 
   const edges: GraphEdge[] = [];
@@ -135,11 +135,13 @@ export const DependencyMap: React.FC<DependencyMapProps> = ({
       if (!specPos[pageId] || !ticketPos[ticket.issueKey]) continue;
       const kind: GraphEdge['kind'] = conflictSet.has(pageId)
         ? 'CONFLICT'
-        : driftSet.has(pageId)
-          ? 'DRIFT'
-          : ticket.complianceStatus === 'PASSED'
-            ? 'VERIFIED'
-            : 'ACTIVE';
+        : driftSet.has(pageId) && ticket.hasShippedDrift
+          ? 'SHIPPED_DRIFT'
+          : driftSet.has(pageId)
+            ? 'DRIFT'
+            : ticket.complianceStatus === 'PASSED'
+              ? 'VERIFIED'
+              : 'ACTIVE';
       edges.push({ pageId, issueKey: ticket.issueKey, kind });
     }
   }
@@ -206,11 +208,13 @@ export const DependencyMap: React.FC<DependencyMapProps> = ({
           const stroke =
             edge.kind === 'CONFLICT'
               ? '#C9372C'
-              : edge.kind === 'DRIFT'
-                ? '#E2B203'
-                : edge.kind === 'VERIFIED'
-                  ? '#1F845A'
-                  : '#0C66E4';
+              : edge.kind === 'SHIPPED_DRIFT'
+                ? '#DE350B'
+                : edge.kind === 'DRIFT'
+                  ? '#E2B203'
+                  : edge.kind === 'VERIFIED'
+                    ? '#1F845A'
+                    : '#0C66E4';
 
           return (
             <path
@@ -218,8 +222,16 @@ export const DependencyMap: React.FC<DependencyMapProps> = ({
               d={path}
               fill="none"
               stroke={stroke}
-              strokeWidth={edge.kind === 'CONFLICT' ? 2.5 : 1.75}
-              strokeDasharray={edge.kind === 'DRIFT' ? '5 4' : undefined}
+              strokeWidth={
+                edge.kind === 'CONFLICT' || edge.kind === 'SHIPPED_DRIFT' ? 2.5 : 1.75
+              }
+              strokeDasharray={
+                edge.kind === 'SHIPPED_DRIFT'
+                  ? '6 3'
+                  : edge.kind === 'DRIFT'
+                    ? '5 4'
+                    : undefined
+              }
               opacity={highlighted ? 0.9 : 0.14}
             />
           );
@@ -293,19 +305,23 @@ export const DependencyMap: React.FC<DependencyMapProps> = ({
           const badgeColor =
             ticket.activeConflictCount > 0
               ? '#C9372C'
-              : ticket.driftCount > 0
-                ? '#E2B203'
-                : ticket.complianceStatus === 'PASSED'
-                  ? '#1F845A'
-                  : '#0C66E4';
+              : ticket.hasShippedDrift
+                ? '#DE350B'
+                : ticket.driftCount > 0
+                  ? '#E2B203'
+                  : ticket.complianceStatus === 'PASSED'
+                    ? '#1F845A'
+                    : '#0C66E4';
           const statusText =
             ticket.activeConflictCount > 0
               ? `${ticket.activeConflictCount} Conflict`
-              : ticket.driftCount > 0
-                ? `${ticket.driftCount} Drift`
-                : ticket.complianceStatus === 'PASSED'
-                  ? 'Agent Verified'
-                  : `${ticket.linkedSpecCount} Spec(s)`;
+              : ticket.hasShippedDrift
+                ? 'Shipped Drift'
+                : ticket.driftCount > 0
+                  ? `${ticket.driftCount} Drift`
+                  : ticket.complianceStatus === 'PASSED'
+                    ? 'Agent Verified'
+                    : `${ticket.linkedSpecCount} Spec(s)`;
 
           return (
             <g
@@ -326,9 +342,13 @@ export const DependencyMap: React.FC<DependencyMapProps> = ({
                 stroke={
                   ticket.activeConflictCount > 0
                     ? '#C9372C'
-                    : 'var(--ds-border, #091E4224)'
+                    : ticket.hasShippedDrift
+                      ? '#DE350B'
+                      : 'var(--ds-border, #091E4224)'
                 }
-                strokeWidth={ticket.activeConflictCount > 0 ? 1.75 : 1}
+                strokeWidth={
+                  ticket.activeConflictCount > 0 || ticket.hasShippedDrift ? 1.75 : 1
+                }
               />
               <circle cx={pos.x + 16} cy={pos.y + 22} r={5} fill={badgeColor} />
               <text

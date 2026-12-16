@@ -1,4 +1,9 @@
-import type { ConflictAlert, MatchedDocResult } from './types';
+import type {
+  ConflictAlert,
+  IssueSpecState,
+  MatchedDocResult,
+  SpecDriftRuleDiff,
+} from './types';
 
 export const CONFLICT_TECH_TERMS = [
   'rest',
@@ -231,4 +236,86 @@ export function getConflictingRuleMapForDoc(
   }
 
   return result;
+}
+
+export function hasDocDrift(
+  doc: Pick<MatchedDocResult, 'pageVersion' | 'latestPageVersion'>
+): boolean {
+  return Boolean(
+    doc.latestPageVersion &&
+      doc.pageVersion &&
+      doc.latestPageVersion > doc.pageVersion
+  );
+}
+
+export function isTicketImplemented(
+  state: Pick<IssueSpecState, 'issueStatusCategory' | 'latestComplianceReport'>
+): boolean {
+  return (
+    state.issueStatusCategory === 'done' ||
+    state.latestComplianceReport?.overallStatus === 'PASSED'
+  );
+}
+
+export function isComplianceReportOutdated(
+  state: Pick<IssueSpecState, 'docs' | 'latestComplianceReport'>
+): boolean {
+  const report = state.latestComplianceReport;
+  if (!report) {
+    return false;
+  }
+  const verifiedVersions = report.verifiedSpecVersions;
+  return state.docs.some((doc) => {
+    if (hasDocDrift(doc)) {
+      return true;
+    }
+    const verifiedVer = verifiedVersions?.[doc.pageId];
+    const currentVer = doc.latestPageVersion ?? doc.pageVersion;
+    return Boolean(verifiedVer && currentVer && currentVer > verifiedVer);
+  });
+}
+
+export function hasRuleLevelChanges(diff?: SpecDriftRuleDiff): boolean {
+  if (!diff) {
+    return false;
+  }
+  return (
+    diff.addedMust.length > 0 ||
+    diff.removedMust.length > 0 ||
+    diff.addedMustNot.length > 0 ||
+    diff.removedMustNot.length > 0
+  );
+}
+
+function diffRuleArrays(prev: string[], next: string[]): { added: string[]; removed: string[] } {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const prevSet = new Set(prev.map(norm));
+  const nextSet = new Set(next.map(norm));
+  return {
+    added: next.filter((r) => !prevSet.has(norm(r))),
+    removed: prev.filter((r) => !nextSet.has(norm(r))),
+  };
+}
+
+export function computeSpecDriftDiff(
+  prevDoc: Pick<MatchedDocResult, 'mustRules' | 'mustNotRules' | 'pageVersion'>,
+  nextRules: { mustRules: string[]; mustNotRules: string[] },
+  toVersion: number,
+  detectedAt = new Date().toISOString()
+): SpecDriftRuleDiff {
+  const mustDiff = diffRuleArrays(prevDoc.mustRules ?? [], nextRules.mustRules ?? []);
+  const mustNotDiff = diffRuleArrays(
+    prevDoc.mustNotRules ?? [],
+    nextRules.mustNotRules ?? []
+  );
+
+  return {
+    fromVersion: prevDoc.pageVersion ?? Math.max(1, toVersion - 1),
+    toVersion,
+    addedMust: mustDiff.added,
+    removedMust: mustDiff.removed,
+    addedMustNot: mustNotDiff.added,
+    removedMustNot: mustNotDiff.removed,
+    detectedAt,
+  };
 }

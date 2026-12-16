@@ -178,4 +178,48 @@ describe('rovo:mcp response builders', () => {
       { ruleText: 'Rule B', status: 'FAIL', evidence: 'Missing header check' },
     ]);
   });
+
+  it('flags shippedDriftDetected, complianceReportOutdated, and driftDiff in MCP guardrails', () => {
+    const state = makeState();
+    state.conflicts = [];
+    state.issueStatusName = 'Done';
+    state.issueStatusCategory = 'done';
+    state.docs[0].pageVersion = 1;
+    state.docs[0].latestPageVersion = 2;
+    state.docs[0].driftDiff = {
+      fromVersion: 1,
+      toVersion: 2,
+      addedMust: ['Enforce idempotency key'],
+      removedMust: [],
+      addedMustNot: [],
+      removedMustNot: [],
+      detectedAt: '2026-12-16T10:00:00.000Z',
+    };
+    state.latestComplianceReport = {
+      agentName: 'Claude Code',
+      submittedAt: '2026-12-16T02:00:00.000Z',
+      summary: 'Verified v1 rules.',
+      overallStatus: 'PASSED',
+      passCount: 1,
+      failCount: 0,
+      waivedCount: 0,
+      verifiedSpecVersions: { '1001': 1 },
+      checks: [
+        {
+          ruleText: 'Use Drizzle ORM repositories',
+          status: 'PASS',
+          evidence: 'src/db/repositories/subscriptionRepo.ts',
+        },
+      ],
+    };
+
+    const guardrails = buildMcpGuardrailsResponse(state);
+    expect(guardrails.issueStatusCategory).toBe('done');
+    expect(guardrails.shippedDriftDetected).toBe(true);
+    expect(guardrails.complianceReportOutdated).toBe(true);
+    expect(guardrails.staleSpecs[0].driftDiff?.addedMust).toEqual([
+      'Enforce idempotency key',
+    ]);
+    expect(guardrails.instruction).toContain('SHIPPED SPEC DRIFT DETECTED');
+  });
 });

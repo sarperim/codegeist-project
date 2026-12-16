@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { invoke, router, rovo, view } from '@forge/bridge';
 import { formatExecutiveGovernanceReport } from '../../../src/shared/governanceReport';
-import type { HubOverviewResponse } from '../../../src/shared/types';
+import type {
+  CreateRemediationResponse,
+  HubOverviewResponse,
+} from '../../../src/shared/types';
 import { DependencyMap } from './components/DependencyMap';
 
 async function invokeHub<T>(
@@ -18,7 +21,7 @@ async function invokeHub<T>(
 }
 
 type HubTab = 'map' | 'governance' | 'audit';
-type HealthFilter = 'ALL' | 'CONFLICT' | 'DRIFT';
+type HealthFilter = 'ALL' | 'CONFLICT' | 'SHIPPED_DRIFT' | 'DRIFT';
 
 function formatDocType(docType: string): string {
   switch (docType) {
@@ -257,6 +260,34 @@ export default function App() {
     }
   };
 
+  const handleCreateRemediation = async (
+    issueKey: string,
+    pageId: string
+  ): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await invokeHub<CreateRemediationResponse>(
+        'createDriftRemediation',
+        {
+          issueKey,
+          projectKey: projectFilter || undefined,
+          pageId,
+        }
+      );
+      setNotice(`Created remediation ticket ${created.createdKey}: ${created.summary}`);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Failed to create remediation ticket for ${issueKey}.`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCopyReport = async (): Promise<void> => {
     if (!data) return;
     const md = formatExecutiveGovernanceReport(data);
@@ -272,12 +303,16 @@ export default function App() {
   const filteredSpecs = (data?.specs ?? []).filter((s) => {
     if (docTypeFilter !== 'ALL' && s.docType !== docTypeFilter) return false;
     if (healthFilter === 'CONFLICT' && s.conflictTicketKeys.length === 0) return false;
+    if (healthFilter === 'SHIPPED_DRIFT' && s.shippedDriftTicketKeys.length === 0) {
+      return false;
+    }
     if (healthFilter === 'DRIFT' && !s.hasDrift) return false;
     return true;
   });
 
   const filteredTickets = (data?.tickets ?? []).filter((t) => {
     if (healthFilter === 'CONFLICT' && t.activeConflictCount === 0) return false;
+    if (healthFilter === 'SHIPPED_DRIFT' && !t.hasShippedDrift) return false;
     if (healthFilter === 'DRIFT' && t.driftCount === 0) return false;
     return true;
   });
@@ -291,6 +326,8 @@ export default function App() {
   }
   if (healthFilter === 'CONFLICT') {
     activeFilterParts.push('Conflicts Only');
+  } else if (healthFilter === 'SHIPPED_DRIFT') {
+    activeFilterParts.push('Shipped Drift Only');
   } else if (healthFilter === 'DRIFT') {
     activeFilterParts.push('Spec Drift Only');
   }
@@ -411,6 +448,16 @@ export default function App() {
           </div>
         </div>
         <div className="sg-kpi-card">
+          <div className="sg-kpi-label">Shipped Drift</div>
+          <div
+            className={`sg-kpi-value ${
+              (data?.totals.shippedDriftTickets ?? 0) > 0 ? 'sg-kpi-danger' : ''
+            }`}
+          >
+            {data?.totals.shippedDriftTickets ?? 0}
+          </div>
+        </div>
+        <div className="sg-kpi-card">
           <div className="sg-kpi-label">Audited Waivers</div>
           <div className="sg-kpi-value">{data?.totals.waivers ?? 0}</div>
         </div>
@@ -467,7 +514,7 @@ export default function App() {
               ))}
             </div>
             <div className="sg-chip-row">
-              {(['ALL', 'CONFLICT', 'DRIFT'] as HealthFilter[]).map((hf) => (
+              {(['ALL', 'CONFLICT', 'SHIPPED_DRIFT', 'DRIFT'] as HealthFilter[]).map((hf) => (
                 <button
                   key={hf}
                   type="button"
@@ -478,7 +525,9 @@ export default function App() {
                     ? 'All Health'
                     : hf === 'CONFLICT'
                       ? 'Conflicts Only'
-                      : 'Spec Drift Only'}
+                      : hf === 'SHIPPED_DRIFT'
+                        ? 'Shipped Drift Only'
+                        : 'Spec Drift Only'}
                 </button>
               ))}
             </div>
@@ -559,22 +608,55 @@ export default function App() {
                     >
                       {selectedSpec.affectedTicketKeys.map((k) => {
                         const isConf = selectedSpec.conflictTicketKeys.includes(k);
+                        const isShippedDrift =
+                          selectedSpec.shippedDriftTicketKeys.includes(k);
                         return (
                           <button
                             key={k}
                             type="button"
                             className={`sg-lozenge ${
-                              isConf ? 'sg-loz-danger' : 'sg-loz-info'
+                              isConf || isShippedDrift ? 'sg-loz-danger' : 'sg-loz-info'
                             }`}
                             style={{ border: 'none', cursor: 'pointer' }}
+                            title={
+                              isShippedDrift
+                                ? 'Already implemented ticket impacted by spec change'
+                                : undefined
+                            }
                             onClick={() => handleOpenTicket(k)}
                           >
-                            {k}
+                            {isShippedDrift ? `${k} · Shipped Drift` : k}
                           </button>
                         );
                       })}
                     </div>
                   </div>
+
+                  {selectedSpec.latestDriftDiff &&
+                    (selectedSpec.latestDriftDiff.addedMust.length > 0 ||
+                      selectedSpec.latestDriftDiff.addedMustNot.length > 0 ||
+                      selectedSpec.latestDriftDiff.removedMust.length > 0 ||
+                      selectedSpec.latestDriftDiff.removedMustNot.length > 0) && (
+                      <div>
+                        <strong style={{ fontSize: 12 }}>
+                          {`Requirement Changes (v${selectedSpec.latestDriftDiff.fromVersion} → v${selectedSpec.latestDriftDiff.toVersion})`}
+                        </strong>
+                        <ul className="sg-rule-list">
+                          {selectedSpec.latestDriftDiff.addedMust.slice(0, 2).map((r, i) => (
+                            <li key={`am-${i}`}>+ MUST: {r}</li>
+                          ))}
+                          {selectedSpec.latestDriftDiff.addedMustNot.slice(0, 2).map((r, i) => (
+                            <li key={`amn-${i}`}>+ MUST NOT: {r}</li>
+                          ))}
+                          {selectedSpec.latestDriftDiff.removedMust.slice(0, 2).map((r, i) => (
+                            <li key={`rm-${i}`}>- MUST: {r}</li>
+                          ))}
+                          {selectedSpec.latestDriftDiff.removedMustNot.slice(0, 2).map((r, i) => (
+                            <li key={`rmn-${i}`}>- MUST NOT: {r}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
                   {selectedSpec.mustRules.length > 0 && (
                     <div>
@@ -699,6 +781,79 @@ export default function App() {
 
       {tab === 'governance' && (
         <section className="sg-surface">
+          {(data?.shippedDriftQueue.length ?? 0) > 0 && (
+            <div className="sg-triage-card">
+              <strong style={{ fontSize: 13.5, color: 'var(--ds-text-danger, #ae2e24)' }}>
+                Shipped Feature Drift ({data?.shippedDriftQueue.length} post-implementation
+                spec change(s))
+              </strong>
+              {data?.shippedDriftQueue.map((item) => (
+                <div key={`${item.issueKey}-${item.pageId}`} className="sg-triage-item">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div>
+                      <button
+                        type="button"
+                        className="sg-link"
+                        onClick={() => handleOpenTicket(item.issueKey)}
+                      >
+                        {item.issueKey}
+                      </button>
+                      {item.issueSummary && (
+                        <span style={{ fontSize: 12.5, fontWeight: 500 }}>
+                          {' '}
+                          — {item.issueSummary}
+                        </span>
+                      )}{' '}
+                      <span className="sg-lozenge sg-loz-danger">
+                        {item.issueStatusName ?? item.complianceStatus}
+                      </span>{' '}
+                      <span className="sg-lozenge sg-loz-warning">
+                        {`v${item.fromVersion} → v${item.toVersion}`}
+                      </span>
+                    </div>
+                    <span style={{ fontSize: 12.5 }}>
+                      <strong>{item.specTitle}</strong> changed after implementation.
+                    </span>
+                    {item.addedRules.slice(0, 2).map((r, idx) => (
+                      <span key={`add-${idx}`} style={{ fontSize: 12 }}>
+                        + Added {r}
+                      </span>
+                    ))}
+                    {item.removedRules.slice(0, 2).map((r, idx) => (
+                      <span key={`rem-${idx}`} style={{ fontSize: 12 }}>
+                        - Removed {r}
+                      </span>
+                    ))}
+                    {item.affectedFiles.length > 0 && (
+                      <span className="sg-subtitle">
+                        Verified code: {item.affectedFiles.join(', ')}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="sg-btn"
+                      onClick={() => handleOpenTicket(item.issueKey)}
+                    >
+                      Open
+                    </button>
+                    <button
+                      type="button"
+                      className="sg-btn sg-btn-primary"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleCreateRemediation(item.issueKey, item.pageId)
+                      }
+                    >
+                      Create Remediation
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {(data?.conflictQueue.length ?? 0) > 0 && (
             <div className="sg-triage-card">
               <strong style={{ fontSize: 13.5, color: 'var(--ds-text-danger, #ae2e24)' }}>
@@ -816,6 +971,18 @@ export default function App() {
                         >
                           {t.issueKey}
                         </button>
+                        {t.issueStatusName && (
+                          <span
+                            className={`sg-lozenge ${
+                              t.issueStatusCategory === 'done'
+                                ? 'sg-loz-success'
+                                : 'sg-loz-default'
+                            }`}
+                            style={{ marginLeft: 6 }}
+                          >
+                            {t.issueStatusName}
+                          </span>
+                        )}
                         {t.issueSummary && (
                           <span style={{ fontSize: 12.5, marginLeft: 6 }}>
                             {t.issueSummary.length > 68
@@ -858,27 +1025,40 @@ export default function App() {
                     <td>
                       <span
                         className={`sg-lozenge ${
-                          t.driftCount > 0 ? 'sg-loz-warning' : 'sg-loz-default'
+                          t.hasShippedDrift
+                            ? 'sg-loz-danger'
+                            : t.driftCount > 0
+                              ? 'sg-loz-warning'
+                              : 'sg-loz-default'
                         }`}
                       >
-                        {t.driftCount > 0 ? `${t.driftCount} Stale` : 'Current'}
+                        {t.hasShippedDrift
+                          ? `Shipped Drift (${t.driftCount})`
+                          : t.driftCount > 0
+                            ? `${t.driftCount} Stale`
+                            : 'Current'}
                       </span>
                     </td>
                     <td>{t.waivedRuleCount}</td>
                     <td>
-                      <span
-                        className={`sg-lozenge ${
-                          t.complianceStatus === 'PASSED'
-                            ? 'sg-loz-success'
-                            : t.complianceStatus === 'FAILED'
-                              ? 'sg-loz-danger'
-                              : t.complianceStatus === 'PARTIAL'
-                                ? 'sg-loz-warning'
-                                : 'sg-loz-default'
-                        }`}
-                      >
-                        {t.complianceStatus}
-                      </span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                        <span
+                          className={`sg-lozenge ${
+                            t.complianceStatus === 'PASSED'
+                              ? 'sg-loz-success'
+                              : t.complianceStatus === 'FAILED'
+                                ? 'sg-loz-danger'
+                                : t.complianceStatus === 'PARTIAL'
+                                  ? 'sg-loz-warning'
+                                  : 'sg-loz-default'
+                          }`}
+                        >
+                          {t.complianceStatus}
+                        </span>
+                        {t.complianceOutdated && (
+                          <span className="sg-lozenge sg-loz-warning">Outdated</span>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: 6 }}>

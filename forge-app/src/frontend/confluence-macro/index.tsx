@@ -25,16 +25,23 @@ const cardStyle = xcss({
 });
 
 function getTicketStatusAppearance(
-  status: 'CONFLICT' | 'DRIFT' | 'COMPLIANT'
+  status: 'CONFLICT' | 'SHIPPED_DRIFT' | 'DRIFT' | 'COMPLIANT'
 ): 'removed' | 'moved' | 'success' {
   switch (status) {
     case 'CONFLICT':
+    case 'SHIPPED_DRIFT':
       return 'removed';
     case 'DRIFT':
       return 'moved';
     default:
       return 'success';
   }
+}
+
+function getTicketStatusLabel(
+  status: 'CONFLICT' | 'SHIPPED_DRIFT' | 'DRIFT' | 'COMPLIANT'
+): string {
+  return status === 'SHIPPED_DRIFT' ? 'SHIPPED DRIFT' : status;
 }
 
 function getComplianceAppearance(
@@ -170,10 +177,24 @@ const ConfluenceMacroApp: React.FC = () => {
                     </Text>
                   )}
                   <Lozenge appearance="default">{t.projectKey}</Lozenge>
+                  {t.issueStatusName && (
+                    <Lozenge
+                      appearance={
+                        t.issueStatusCategory === 'done' ? 'success' : 'default'
+                      }
+                    >
+                      {t.issueStatusName}
+                    </Lozenge>
+                  )}
                 </Inline>
                 <Inline space="space.050" alignBlock="center">
+                  {((t.addedRuleCount ?? 0) > 0 || (t.removedRuleCount ?? 0) > 0) && (
+                    <Lozenge appearance="moved">
+                      {`+${t.addedRuleCount ?? 0} / -${t.removedRuleCount ?? 0} rules`}
+                    </Lozenge>
+                  )}
                   <Lozenge appearance={getTicketStatusAppearance(t.status)} isBold>
-                    {t.status}
+                    {getTicketStatusLabel(t.status)}
                   </Lozenge>
                   <Lozenge appearance={getComplianceAppearance(t.complianceStatus)}>
                     {`Agent: ${t.complianceStatus}`}

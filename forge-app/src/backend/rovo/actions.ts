@@ -1,5 +1,11 @@
 import { MAX_ROVO_EXCERPT_CHARS } from '../../shared/constants';
-import { getEffectiveDocRules, makeRuleKey } from '../../shared/rules';
+import {
+  getEffectiveDocRules,
+  hasDocDrift,
+  isComplianceReportOutdated,
+  isTicketImplemented,
+  makeRuleKey,
+} from '../../shared/rules';
 import type {
   ComplianceCheckResult,
   ConflictAlert,
@@ -93,12 +99,13 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
     .map((r) => ({ id: r.id, ruleType: r.ruleType, text: r.text }));
 
   const staleSpecs = state.docs
-    .filter((d) => d.latestPageVersion && d.pageVersion && d.latestPageVersion > d.pageVersion)
+    .filter((d) => hasDocDrift(d))
     .map((d) => ({
       pageId: d.pageId,
       title: d.title,
       linkedVersion: d.pageVersion as number,
       latestVersion: d.latestPageVersion as number,
+      driftDiff: d.driftDiff,
     }));
 
   const warnings = state.docs
@@ -111,9 +118,14 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
     }));
 
   const hasHighConflict = state.conflicts.some((c) => c.severity === 'HIGH');
+  const shippedDriftDetected = staleSpecs.length > 0 && isTicketImplemented(state);
+  const complianceReportOutdated = isComplianceReportOutdated(state);
+
   const instruction = hasHighConflict
     ? 'BLOCKING CONFLICT DETECTED: Stop and ask the developer to resolve the conflicting ADRs before writing code. Still fetch the Confluence Page IDs below for context.'
-    : 'Fetch every Confluence Page ID listed in activeSpecs via Confluence MCP before writing code, obey all MUST/MUST NOT rules (plus customRules, ignoring waivedRules), and call submit-compliance-report with file-path evidence when finished.';
+    : shippedDriftDetected
+      ? 'SHIPPED SPEC DRIFT DETECTED: One or more Confluence specs changed after this ticket was implemented/verified. Inspect staleSpecs (and driftDiff added/removed rules) and previously verified files in latestComplianceReport, retrofit the codebase to satisfy the updated rules, and call submit-compliance-report when finished.'
+      : 'Fetch every Confluence Page ID listed in activeSpecs via Confluence MCP before writing code, obey all MUST/MUST NOT rules (plus customRules, ignoring waivedRules), and call submit-compliance-report with file-path evidence when finished.';
 
   const activeRuleCount =
     activeSpecs.reduce(
@@ -146,6 +158,9 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
   return {
     issueKey: state.issueKey,
     auditLevel: state.auditLevel,
+    issueStatusCategory: state.issueStatusCategory,
+    shippedDriftDetected,
+    complianceReportOutdated,
     activeSpecs,
     customRules,
     waivedRules,

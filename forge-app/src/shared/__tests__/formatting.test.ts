@@ -188,6 +188,39 @@ describe('formatAgentContextMarkdown', () => {
     expect(md).toContain('**Status:** `PASSED` | **Agent:** Cursor');
     expect(md).toContain('**[PASS]** Import Prisma Client or write raw interpolated SQL.');
   });
+
+  it('renders [SHIPPED SPEC DRIFT], rule-level diffs, and outdated report marker for implemented tickets', () => {
+    const state = buildBaseState();
+    state.issueStatusName = 'Done';
+    state.issueStatusCategory = 'done';
+    state.docs[0].pageVersion = 1;
+    state.docs[0].latestPageVersion = 2;
+    state.docs[0].driftDiff = {
+      fromVersion: 1,
+      toVersion: 2,
+      addedMust: ['Enforce connection pooling'],
+      removedMust: [],
+      addedMustNot: ['Log SQL bind parameters'],
+      removedMustNot: [],
+      detectedAt: '2026-12-16T10:00:00.000Z',
+    };
+    state.latestComplianceReport = {
+      agentName: 'Cursor',
+      submittedAt: '2026-12-16T03:05:00.000Z',
+      summary: 'Implemented v1.',
+      overallStatus: 'PASSED',
+      passCount: 1,
+      failCount: 0,
+      waivedCount: 0,
+      checks: [],
+    };
+
+    const md = formatAgentContextMarkdown(state);
+    expect(md).toContain('[SHIPPED SPEC DRIFT]');
+    expect(md).toContain('`+ MUST:` Enforce connection pooling');
+    expect(md).toContain('`+ MUST NOT:` Log SQL bind parameters');
+    expect(md).toContain('OUTDATED — spec changed after verification');
+  });
 });
 
 describe('markdownToAdf', () => {

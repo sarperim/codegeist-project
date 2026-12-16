@@ -13,6 +13,7 @@ import type { ComplianceCheckResult, ComplianceReport } from '../../../shared/ty
 
 interface ComplianceReportCardProps {
   report: ComplianceReport;
+  isOutdated?: boolean;
 }
 
 const reportCardStyle = xcss({
@@ -51,6 +52,7 @@ function getCheckAppearance(
 
 export const ComplianceReportCard: React.FC<ComplianceReportCardProps> = ({
   report,
+  isOutdated = false,
 }) => {
   const [expanded, setExpanded] = useState(report.overallStatus === 'FAILED');
 
@@ -65,6 +67,11 @@ export const ComplianceReportCard: React.FC<ComplianceReportCardProps> = ({
             <Lozenge appearance={getReportAppearance(report.overallStatus)} isBold>
               {report.overallStatus}
             </Lozenge>
+            {isOutdated && (
+              <Lozenge appearance="moved" isBold>
+                OUTDATED (SPEC CHANGED)
+              </Lozenge>
+            )}
             <Lozenge appearance="new">{report.agentName}</Lozenge>
             <Lozenge appearance="default">
               {`${report.passCount} pass · ${report.failCount} fail · ${report.waivedCount} waived`}

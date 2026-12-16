@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatExecutiveGovernanceReport } from '../../../shared/governanceReport';
-import { makeRuleKey } from '../../../shared/rules';
+import { computeSpecDriftDiff, makeRuleKey } from '../../../shared/rules';
 import type { IssueSpecState } from '../../../shared/types';
 import {
   buildConfluenceMacroStatus,
@@ -137,6 +137,7 @@ describe('hubService', () => {
       tickets: 2,
       conflicts: 1,
       driftSpecs: 1,
+      shippedDriftTickets: 0,
       waivers: 1,
       verifiedTickets: 1,
     });
@@ -221,5 +222,54 @@ describe('hubService', () => {
 
     const noChange = markPageDriftAcrossStates('101', 2, sampleStates());
     expect(noChange).toHaveLength(0);
+  });
+
+  it('detects Shipped Feature Drift, computes rule-level diffs, and flags outdated compliance reports', () => {
+    const states = sampleStates();
+    const updatedStates = markPageDriftAcrossStates('101', 3, states, {
+      mustRules: [
+        'Verify X-Signature-256 HMAC',
+        'Enforce 5-minute timestamp replay window',
+      ],
+      mustNotRules: ['Accept unsigned webhook payloads'],
+    });
+
+    const opsState = updatedStates.find((s) => s.issueKey === 'OPS-4')!;
+    opsState.issueStatusName = 'Done';
+    opsState.issueStatusCategory = 'done';
+
+    const diff = computeSpecDriftDiff(
+      states[0].docs[0],
+      {
+        mustRules: ['Verify X-Signature-256 HMAC', 'Enforce 5-minute timestamp replay window'],
+        mustNotRules: ['Accept unsigned webhook payloads'],
+      },
+      3
+    );
+    expect(diff.addedMust).toEqual(['Enforce 5-minute timestamp replay window']);
+    expect(diff.addedMustNot).toEqual(['Accept unsigned webhook payloads']);
+    expect(diff.removedMust).toEqual([]);
+
+    const overview = buildHubOverview(updatedStates);
+    expect(overview.totals.shippedDriftTickets).toBe(1);
+    expect(overview.shippedDriftQueue).toHaveLength(1);
+    expect(overview.shippedDriftQueue[0].issueKey).toBe('OPS-4');
+    expect(overview.shippedDriftQueue[0].addedRules).toEqual([
+      'MUST: Enforce 5-minute timestamp replay window',
+      'MUST NOT: Accept unsigned webhook payloads',
+    ]);
+    expect(overview.shippedDriftQueue[0].affectedFiles).toEqual([
+      'src/webhooks/handler.ts',
+    ]);
+
+    const opsTicket = overview.tickets.find((t) => t.issueKey === 'OPS-4')!;
+    expect(opsTicket.hasShippedDrift).toBe(true);
+    expect(opsTicket.complianceOutdated).toBe(true);
+
+    const macro = buildConfluenceMacroStatus('101', updatedStates);
+    const opsMacro = macro.governedTickets.find((t) => t.issueKey === 'OPS-4')!;
+    expect(opsMacro.status).toBe('SHIPPED_DRIFT');
+    expect(opsMacro.addedRuleCount).toBe(2);
+    expect(opsMacro.removedRuleCount).toBe(0);
   });
 });

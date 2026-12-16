@@ -1,17 +1,25 @@
 import Resolver from '@forge/resolver';
+import { computeSpecDriftDiff } from '../../shared/rules';
 import type {
   ConfluenceCandidate,
+  CreateRemediationResponse,
   HubOverviewResponse,
   IssueSpecState,
 } from '../../shared/types';
 import {
   getLatestPageVersions,
+  getPageById,
   searchCandidatePages,
 } from '../services/confluenceService';
 import { buildHubOverview } from '../services/hubService';
-import { getIssueSummariesByKeys } from '../services/jiraApiService';
+import { getIssueMetadataByKeys } from '../services/jiraApiService';
 import { getProjectSettings, listAllIssueStates } from '../services/kvsService';
-import { dismissOutdatedDocs, scanIssue } from '../services/specOrchestrator';
+import { extractRules } from '../services/scoringService';
+import {
+  createRemediationForDrift,
+  dismissOutdatedDocs,
+  scanIssue,
+} from '../services/specOrchestrator';
 
 const resolver = new Resolver();
 
@@ -27,12 +35,49 @@ async function enrichAllStatesWithLiveVersions(
 
   try {
     const versions = await getLatestPageVersions(uniqueIds.slice(0, 50));
+    const pageIdsNeedingDiff = new Set<string>();
+    for (const s of states) {
+      for (const d of s.docs) {
+        const latestVer = versions[d.pageId] ?? d.latestPageVersion;
+        if (
+          latestVer &&
+          d.pageVersion &&
+          latestVer > d.pageVersion &&
+          d.driftDiff?.toVersion !== latestVer
+        ) {
+          pageIdsNeedingDiff.add(d.pageId);
+        }
+      }
+    }
+
+    const rulesByPageId: Record<string, { mustRules: string[]; mustNotRules: string[] }> = {};
+    if (pageIdsNeedingDiff.size > 0) {
+      const targetIds = Array.from(pageIdsNeedingDiff).slice(0, 5);
+      await Promise.allSettled(
+        targetIds.map(async (pid) => {
+          const page = await getPageById(pid, false);
+          if (page) {
+            rulesByPageId[pid] = extractRules(page.plainText, page.title);
+          }
+        })
+      );
+    }
+
     return states.map((s) => ({
       ...s,
-      docs: s.docs.map((d) => ({
-        ...d,
-        latestPageVersion: versions[d.pageId] ?? d.latestPageVersion,
-      })),
+      docs: s.docs.map((d) => {
+        const latestVer = versions[d.pageId] ?? d.latestPageVersion;
+        const rules = rulesByPageId[d.pageId];
+        const driftDiff =
+          rules && latestVer && d.pageVersion && latestVer > d.pageVersion
+            ? computeSpecDriftDiff(d, rules, latestVer)
+            : d.driftDiff;
+        return {
+          ...d,
+          latestPageVersion: latestVer,
+          driftDiff,
+        };
+      }),
     }));
   } catch (err) {
     console.warn('Hub live version enrichment warning:', err);
@@ -68,18 +113,16 @@ async function buildEnrichedHubOverview(
   projectKey?: string
 ): Promise<HubOverviewResponse> {
   const states = await listAllIssueStates(100);
-  const missingSummaryKeys = states
-    .filter((s) => !s.issueSummary)
-    .map((s) => s.issueKey);
+  const allIssueKeys = states.map((s) => s.issueKey);
 
-  const [enriched, issueSummaries, catalogCandidates] = await Promise.all([
+  const [enriched, issueMetadata, catalogCandidates] = await Promise.all([
     enrichAllStatesWithLiveVersions(states),
-    getIssueSummariesByKeys(missingSummaryKeys),
+    getIssueMetadataByKeys(allIssueKeys),
     fetchCatalogForHub(states, projectKey),
   ]);
 
   return buildHubOverview(enriched, projectKey, {
-    issueSummaries,
+    issueMetadata,
     catalogCandidates,
   });
 }
@@ -192,6 +235,21 @@ resolver.define(
     );
 
     return buildEnrichedHubOverview(projectKey);
+  }
+);
+
+resolver.define(
+  'createDriftRemediation',
+  async (req): Promise<CreateRemediationResponse> => {
+    const { issueKey, projectKey, pageId } = (req.payload ?? {}) as {
+      issueKey?: string;
+      projectKey?: string;
+      pageId?: string;
+    };
+    if (!issueKey || !pageId) {
+      throw new Error('issueKey and pageId are required');
+    }
+    return createRemediationForDrift(issueKey, projectKey, pageId);
   }
 );
 

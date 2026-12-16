@@ -1,8 +1,11 @@
 import Resolver from '@forge/resolver';
+import { computeSpecDriftDiff } from '../../shared/rules';
 import type { ConfluenceMacroResponse } from '../../shared/types';
-import { getLatestPageVersions } from '../services/confluenceService';
+import { getLatestPageVersions, getPageById } from '../services/confluenceService';
 import { buildConfluenceMacroStatus } from '../services/hubService';
+import { getIssueMetadataByKeys } from '../services/jiraApiService';
 import { listAllIssueStates } from '../services/kvsService';
+import { extractRules } from '../services/scoringService';
 
 const resolver = new Resolver();
 
@@ -20,18 +23,54 @@ resolver.define('getMacroStatus', async (req): Promise<ConfluenceMacroResponse> 
   }
 
   const states = await listAllIssueStates(100);
+  const affectedKeys = states
+    .filter((s) => s.docs.some((d) => d.pageId === pageId))
+    .map((s) => s.issueKey);
+
   try {
-    const versions = await getLatestPageVersions([pageId]);
+    const [versions, issueMetadata] = await Promise.all([
+      getLatestPageVersions([pageId]),
+      getIssueMetadataByKeys(affectedKeys),
+    ]);
     const liveVersion = versions[pageId];
+    let updatedRules: { mustRules: string[]; mustNotRules: string[] } | undefined;
+
     if (liveVersion) {
+      const needsDiff = states.some((s) =>
+        s.docs.some(
+          (d) =>
+            d.pageId === pageId &&
+            d.pageVersion &&
+            liveVersion > d.pageVersion &&
+            d.driftDiff?.toVersion !== liveVersion
+        )
+      );
+      if (needsDiff) {
+        const page = await getPageById(pageId, false).catch(() => undefined);
+        if (page) {
+          updatedRules = extractRules(page.plainText, page.title);
+        }
+      }
+
       const enriched = states.map((s) => ({
         ...s,
-        docs: s.docs.map((d) =>
-          d.pageId === pageId ? { ...d, latestPageVersion: liveVersion } : d
-        ),
+        docs: s.docs.map((d) => {
+          if (d.pageId !== pageId) return d;
+          const driftDiff =
+            updatedRules && d.pageVersion && liveVersion > d.pageVersion
+              ? computeSpecDriftDiff(d, updatedRules, liveVersion)
+              : d.driftDiff;
+          return {
+            ...d,
+            latestPageVersion: liveVersion,
+            driftDiff,
+          };
+        }),
       }));
-      return buildConfluenceMacroStatus(pageId, enriched);
+      return buildConfluenceMacroStatus(pageId, enriched, issueMetadata);
     }
+
+    return buildConfluenceMacroStatus(pageId, states, issueMetadata);
   } catch (err) {
     console.warn('Macro live version check warning:', err);
   }

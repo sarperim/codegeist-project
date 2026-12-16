@@ -14,6 +14,7 @@ import type {
   MatchedDocResult,
   ProjectSettings,
   RuleWaiverRecord,
+  SpecDriftRuleDiff,
 } from '../../shared/types';
 
 function settingsKey(projectKey: string): string {
@@ -63,6 +64,29 @@ export function sanitizeDocForStorage(
     ? Math.max(0, Math.min(100, Math.round(numericConfidence)))
     : 80;
 
+  const numericLatestVersion = Number(doc.latestPageVersion);
+  const latestPageVersion =
+    Number.isFinite(numericLatestVersion) && numericLatestVersion > 0
+      ? numericLatestVersion
+      : undefined;
+
+  let driftDiff: SpecDriftRuleDiff | undefined;
+  if (doc.driftDiff && typeof doc.driftDiff === 'object') {
+    const cleanRuleList = (items: unknown): string[] =>
+      Array.isArray(items)
+        ? items.slice(0, MAX_RULES_PER_DOC).map((r) => truncateRule(String(r)))
+        : [];
+    driftDiff = {
+      fromVersion: Number(doc.driftDiff.fromVersion) || 1,
+      toVersion: Number(doc.driftDiff.toVersion) || latestPageVersion || 1,
+      addedMust: cleanRuleList(doc.driftDiff.addedMust),
+      removedMust: cleanRuleList(doc.driftDiff.removedMust),
+      addedMustNot: cleanRuleList(doc.driftDiff.addedMustNot),
+      removedMustNot: cleanRuleList(doc.driftDiff.removedMustNot),
+      detectedAt: String(doc.driftDiff.detectedAt ?? new Date().toISOString()),
+    };
+  }
+
   return {
     pageId: String(doc.pageId),
     title: String(doc.title ?? 'Untitled Spec').slice(0, 200),
@@ -78,6 +102,8 @@ export function sanitizeDocForStorage(
     mustNotRules,
     verificationChecks,
     pageVersion: doc.pageVersion,
+    latestPageVersion,
+    driftDiff,
   };
 }
 
@@ -235,6 +261,16 @@ export async function saveIssueState(
           evidence: String(c.evidence ?? '').replace(/\s+/g, ' ').trim().slice(0, 300),
         }))
       : [];
+    let verifiedSpecVersions: Record<string, number> | undefined;
+    if (r.verifiedSpecVersions && typeof r.verifiedSpecVersions === 'object') {
+      const entries = Object.entries(r.verifiedSpecVersions)
+        .map(([k, v]) => [String(k), Number(v)] as const)
+        .filter(([, v]) => Number.isFinite(v) && v > 0);
+      if (entries.length > 0) {
+        verifiedSpecVersions = Object.fromEntries(entries);
+      }
+    }
+
     sanitizedReport = {
       agentName: String(r.agentName ?? 'Coding Agent').slice(0, 80),
       submittedAt: String(r.submittedAt ?? new Date().toISOString()),
@@ -249,6 +285,7 @@ export async function saveIssueState(
       failCount: Number(r.failCount) || 0,
       waivedCount: Number(r.waivedCount) || 0,
       checks,
+      verifiedSpecVersions,
     };
   }
 
@@ -256,6 +293,10 @@ export async function saveIssueState(
     ...state,
     issueKey: issueKey.toUpperCase(),
     projectKey: state.projectKey.toUpperCase(),
+    issueStatusName: state.issueStatusName
+      ? String(state.issueStatusName).trim().slice(0, 60)
+      : undefined,
+    issueStatusCategory: state.issueStatusCategory,
     docs: state.docs.map(sanitizeDocForStorage),
     pinnedPageIds: Array.from(new Set(state.pinnedPageIds)),
     removedPageIds: Array.from(new Set(state.removedPageIds)),

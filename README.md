@@ -24,27 +24,27 @@ SpecGuard solves this without leaving Atlassian:
 
 ### 1. Jira Issue Panel (`jira:issuePanel` — Native Forge UI Kit)
 - **Automatic Spec Linking:** Jira `created`/`updated` triggers run space- and label-scoped CQL + deterministic BM25 scoring (`0–100` confidence) and extract `MUST` / `MUST NOT` rules.
-- **Conflict & Drift Highlighting:** Highlights conflicting rules in red, clears heuristic conflicts when a rule is waived, and surfaces **Spec Drift Detected** (`v1 → v2`) and **Deprecated / Superseded** banners.
+- **Conflict, Rule-Diff & Shipped Feature Drift Highlighting:** Highlights conflicting rules in red, clears heuristic conflicts when a rule is waived, and surfaces **Spec Drift Detected** (`v1 → v2`) with exact `+ Added` / `- Removed` `MUST`/`MUST NOT` rule diffs. When a Confluence spec changes **after** a ticket is already `Done` or `PASSED` agent verification, SpecGuard escalates it to a red **Shipped Feature Drift** alert, marks prior compliance reports as `OUTDATED`, lists previously verified files, and offers **1-click Remediation Ticket creation**.
 - **Auditable Per-Rule Waivers & Custom Rules:** Unchecking a rule requires a **Waiver Reason** and logs the Jira user (`accountId` + `displayName`), timestamp, and reason. Engineers can also add ticket-specific `MUST` / `MUST NOT` rules.
 - **Human Override Memory:** Removed (`removedPageIds`), pinned (`pinnedPageIds`), and resolved-conflict decisions persist across future auto-scans and Rovo audits.
 - **1-Click Actions:** **Add Spec**, **+ Rule**, **MCP** (copy-paste setup modal for Cursor, Claude Code, Gemini + Payload Preview), **Rovo Audit**, and **Re-scan**.
 
 ### 2. SpecGuard Architect Hub (`jira:globalPage` & `jira:projectPage` — Atlassian Design System Custom UI)
 - Styled natively with Atlassian Design System `--ds-*` theme tokens (`view.theme.enable()`).
-- **Dependency Map & Blast Radius:** Interactive SVG bipartite graph (Confluence Specs ↔ Jira Tickets) with red conflict, amber drift, and green verified edges, plus a clickable **Spec Blast Radius** panel and 1-click **Re-sync Affected Tickets**.
-- **Ticket Governance & Compliance Ring:** Project-wide compliance score, KPI cards, filterable ticket table, and 1-click **Re-scan**.
-- **Audit & Waivers Log:** Executive feed of all per-rule waivers (who/when/why) and coding-agent compliance reports.
+- **Dependency Map & Blast Radius:** Interactive SVG bipartite graph (Confluence Specs ↔ Jira Tickets) with red conflict, dashed red-orange **Shipped Drift**, amber drift, and green verified edges, plus a clickable **Spec Blast Radius** panel (showing requirement changes `vX → vY`) and 1-click **Re-sync Affected Tickets**.
+- **Ticket Governance & Shipped Drift Triage:** Project-wide compliance ring, KPI cards, Jira workflow status badges (`Done` / `In Progress`), a **Shipped Feature Drift Queue** with 1-click **Create Remediation**, filterable ticket table, and 1-click **Re-scan**.
+- **Audit & Waivers Log:** Executive feed of all per-rule waivers (who/when/why) and coding-agent compliance reports, plus Markdown executive report export.
 
 ### 3. Confluence Live Status Macro & Proactive Drift (`macro` + `avi:confluence:updated:page`)
-- **Confluence Live Status Macro:** Embedded on any Confluence spec page to show every governed Jira ticket, its live `COMPLIANT` / `DRIFT` / `CONFLICT` badge, and Blast Radius score.
-- **Proactive Spec Drift Trigger:** Editing a Confluence page automatically flags `latestPageVersion` drift on affected Jira tickets in `@forge/kvs`.
+- **Confluence Live Status Macro:** Embedded on any Confluence spec page to show every governed Jira ticket, its Jira workflow status, live `COMPLIANT` / `DRIFT` / `SHIPPED DRIFT` / `CONFLICT` badge, rule-change counts (`+N / -M rules`), and Blast Radius score.
+- **Proactive Spec Drift & Rule-Diff Trigger:** Editing a Confluence page automatically computes `MUST`/`MUST NOT` rule diffs (`addedMust`, `removedMust`, `addedMustNot`, `removedMustNot`) and flags `latestPageVersion` drift on affected Jira tickets in `@forge/kvs`.
 
 ### 4. Atlassian Rovo Agent & Reusable Skill (`rovo:agent` + `rovo:skill` + `action`)
 - **SpecGuard Architect** uses the reusable `adr-compliance-audit` `SKILL.md` to run deep semantic audits across Confluence candidates, catch subtle protocol/business-rule contradictions, and sync guardrails back to Jira.
 
 ### 5. Closed-Loop Forge MCP Server (`rovo:mcp`) + Dual-Channel Jira Sync
 - **4 MCP Tools:**
-  - `get-issue-guardrails` — returns active specs, Page IDs, `MUST`/`MUST NOT` rules, auditable waivers, conflicts, and **MCP token-compression telemetry**
+  - `get-issue-guardrails` — returns active specs, Page IDs, `MUST`/`MUST NOT` rules, auditable waivers, conflicts, `staleSpecs` (with `driftDiff`), `shippedDriftDetected` / `complianceReportOutdated` flags, and **MCP token-compression telemetry**
   - `search-architecture-specs` — searches project-configured Confluence spaces & labels
   - `get-compliance-checklist` — returns explicit verification items & `hasBlockingConflicts`
   - `submit-compliance-report` — lets coding agents report `PASS`/`FAIL`/`WAIVED` + file-path evidence back to Jira and the Architect Hub

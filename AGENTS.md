@@ -92,21 +92,21 @@ It connects **Confluence** ADRs, RFCs, PRDs, BA specs, and Security Policies to 
 
 1. **Layer 1 — Zero-Cost Deterministic Engine (`$0` external LLM cost, zero egress):**
    - `issueTrigger.ts` (`avi:jira:created:issue`, `avi:jira:updated:issue`) runs space/label-scoped CQL (`limit = 25`), BM25 relevance scoring (`0–100`, default `minConfidence: 45`), doc-type classification (`ADR`, `BA_SPEC`, `ARCHITECTURE`, `SECURITY`), lifecycle detection (`ACTIVE`, `DEPRECATED`, `SUPERSEDED`, `DRAFT`), `MUST` / `MUST NOT` rule extraction, heuristic conflict detection, override-safe merge, and dual-channel Jira sync.
-   - `confluenceTrigger.ts` (`avi:confluence:updated:page`) proactively flags `latestPageVersion` **Spec Drift** on affected Jira tickets in `@forge/kvs`.
+   - `confluenceTrigger.ts` (`avi:confluence:updated:page`) proactively flags `latestPageVersion` **Spec Drift** and computes `SpecDriftRuleDiff` (`addedMust`/`removedMust`/`addedMustNot`/`removedMustNot`) on affected Jira tickets in `@forge/kvs`.
 2. **Layer 2 — Atlassian Rovo AI (`rovo:agent` + `rovo:skill` + `action`):**
    - **SpecGuard Architect** (`specguard-rovo-agent`) uses the reusable `adr-compliance-audit` skill (`SKILL.md`) and 3 Forge actions (`find-candidate-specs`, `get-issue-spec-state`, `save-issue-guardrails`) to run deep semantic audits and detect subtle cross-document contradictions.
 3. **Layer 3 — Coding Agent Bridge (`rovo:mcp`) & Dual-Channel Jira Sync:**
    - **Forge MCP Server (`specguard-mcp-server`)** exposes 4 tools on `mcp.atlassian.com`:
-     - `mcp-get-issue-guardrails` (includes active specs, waivers, conflicts, and token-compression telemetry)
+     - `mcp-get-issue-guardrails` (includes active specs, waivers, conflicts, `staleSpecs` with `driftDiff`, `shippedDriftDetected` / `complianceReportOutdated` flags, and token-compression telemetry)
      - `mcp-search-specs`
      - `mcp-get-checklist`
-     - `mcp-submit-compliance-report` (persists `PASS`/`FAIL`/`WAIVED` file-path evidence to Jira & Architect Hub)
+     - `mcp-submit-compliance-report` (persists `PASS`/`FAIL`/`WAIVED` file-path evidence and `verifiedSpecVersions` to Jira & Architect Hub)
    - **Zero Private-Storage Trap:** Every update also syncs native **Jira Remote Links** (`globalId: specguard:confluence:{pageId}`) and a structured `Agent Context` custom field (falling back to a single in-place managed Jira comment marked `Managed by SpecGuard` / `<!-- SPECGUARD:MANAGED:v1 -->`).
 4. **UI Surfaces:**
-   - `jira:issuePanel` (UI Kit) — linked specs, conflict/drift banners, per-rule auditable waivers, custom ticket rules, MCP setup modal, Rovo Audit & Re-scan.
+   - `jira:issuePanel` (UI Kit) — linked specs, conflict/drift/shipped-drift banners (with rule-level diff & 1-click remediation ticket creation), per-rule auditable waivers, custom ticket rules, MCP setup modal, Rovo Audit & Re-scan.
    - `jira:projectSettingsPage` (UI Kit) — space/label config, team terminology presets, 1-click `Agent Context` field creation, 1-click Full Demo Setup.
-   - `jira:globalPage` & `jira:projectPage` (`static/architect-hub`, Custom UI with `--ds-*` tokens) — SVG Dependency Map, Spec Blast Radius, Conflict Triage Queue, Ticket Governance, Audit & Waivers Log, and governance report export.
-   - `macro` (`specguard-live-status`, UI Kit) — Confluence Live Status Macro showing governed Jira tickets (`COMPLIANT`, `DRIFT`, `CONFLICT`).
+   - `jira:globalPage` & `jira:projectPage` (`static/architect-hub`, Custom UI with `--ds-*` tokens) — SVG Dependency Map, Spec Blast Radius (with requirement diffs), Conflict & Shipped Drift Triage Queues, Ticket Governance, Audit & Waivers Log, and governance report export.
+   - `macro` (`specguard-live-status`, UI Kit) — Confluence Live Status Macro showing governed Jira tickets (`COMPLIANT`, `DRIFT`, `SHIPPED DRIFT`, `CONFLICT`).
 5. **Strict One-Way Dependency Rule & Execution Context:**
    - `frontend/*` → *(Forge Bridge `invoke`)* → `resolvers/*` → `services/*` → `shared/*`
    - `triggers/*` & `rovo/*` → `services/*` → `shared/*`

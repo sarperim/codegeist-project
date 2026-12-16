@@ -1,6 +1,7 @@
-import { getLatestPageVersions } from '../services/confluenceService';
+import { getLatestPageVersions, getPageById } from '../services/confluenceService';
 import { markPageDriftAcrossStates } from '../services/hubService';
 import { listAllIssueStates, saveIssueState } from '../services/kvsService';
+import { extractRules } from '../services/scoringService';
 
 interface ConfluencePageEvent {
   eventType?: string;
@@ -37,6 +38,20 @@ export async function confluenceTriggerHandler(
   let newVersion = Number(
     event?.content?.version?.number ?? event?.page?.version?.number ?? 0
   );
+  let updatedRules: { mustRules: string[]; mustNotRules: string[] } | undefined;
+
+  try {
+    const page = await getPageById(pageId, false);
+    if (page) {
+      if (page.pageVersion && page.pageVersion > newVersion) {
+        newVersion = page.pageVersion;
+      }
+      updatedRules = extractRules(page.plainText, page.title);
+    }
+  } catch (err) {
+    console.warn(`Confluence trigger page fetch failed for ${pageId}:`, err);
+  }
+
   if (!Number.isFinite(newVersion) || newVersion <= 0) {
     try {
       const versions = await getLatestPageVersions([pageId]);
@@ -47,7 +62,12 @@ export async function confluenceTriggerHandler(
     }
   }
 
-  const updatedStates = markPageDriftAcrossStates(pageId, newVersion, states);
+  const updatedStates = markPageDriftAcrossStates(
+    pageId,
+    newVersion,
+    states,
+    updatedRules
+  );
   for (const state of updatedStates) {
     await saveIssueState(state.issueKey, state);
   }

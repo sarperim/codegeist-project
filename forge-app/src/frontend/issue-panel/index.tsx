@@ -12,7 +12,15 @@ import ForgeReconciler, {
   Text,
   useProductContext,
 } from '@forge/react';
-import type { IssueSpecState, PanelStateResponse } from '../../shared/types';
+import {
+  isComplianceReportOutdated,
+  isTicketImplemented,
+} from '../../shared/rules';
+import type {
+  CreateRemediationResponse,
+  IssueSpecState,
+  PanelStateResponse,
+} from '../../shared/types';
 import { formatUiError } from '../utils/formatError';
 import { invokeRpc } from '../utils/invokeRpc';
 import { AddSpecPicker } from './components/AddSpecPicker';
@@ -51,6 +59,8 @@ const IssuePanelApp: React.FC = () => {
   const [showMcpModal, setShowMcpModal] = useState(false);
   const [rovoAvailable, setRovoAvailable] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [remediationCreated, setRemediationCreated] =
+    useState<CreateRemediationResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadState = async (): Promise<void> => {
@@ -118,6 +128,28 @@ const IssuePanelApp: React.FC = () => {
     }
   };
 
+  const handleCreateRemediation = async (pageId: string): Promise<void> => {
+    if (!issueKey) return;
+    setBusy(true);
+    setError(null);
+    setRemediationCreated(null);
+    try {
+      const created = await invokeRpc<CreateRemediationResponse>(
+        'createDriftRemediation',
+        {
+          issueKey,
+          projectKey,
+          pageId,
+        }
+      );
+      setRemediationCreated(created);
+    } catch (err) {
+      setError(formatUiError(err, 'Failed to create drift remediation ticket.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleToggleExpand = (pageId: string): void => {
     setExpandedIds((prev) => {
       const next = new Set(prev);
@@ -155,6 +187,15 @@ const IssuePanelApp: React.FC = () => {
           </SectionMessage>
         )}
 
+        {remediationCreated && (
+          <SectionMessage
+            appearance="success"
+            title={`Remediation Ticket Created: ${remediationCreated.createdKey}`}
+          >
+            <Text>{remediationCreated.summary}</Text>
+          </SectionMessage>
+        )}
+
         <Stack space="space.075">
           <Inline space="space.075" alignBlock="center">
             <Text>
@@ -170,6 +211,15 @@ const IssuePanelApp: React.FC = () => {
             {state && state.syncedTarget !== 'NONE' && (
               <Lozenge appearance="success">
                 {state.syncedTarget === 'CUSTOM_FIELD' ? 'Synced (Field)' : 'Synced'}
+              </Lozenge>
+            )}
+            {state?.issueStatusName && (
+              <Lozenge
+                appearance={
+                  state.issueStatusCategory === 'done' ? 'success' : 'inprogress'
+                }
+              >
+                {state.issueStatusName}
               </Lozenge>
             )}
           </Inline>
@@ -269,6 +319,9 @@ const IssuePanelApp: React.FC = () => {
           <AlertBanner
             docs={allDocs}
             conflicts={state.conflicts}
+            isImplemented={isTicketImplemented(state)}
+            issueStatusName={state.issueStatusName}
+            latestComplianceReport={state.latestComplianceReport}
             busy={busy}
             rovoAvailable={rovoAvailable}
             onDismissOutdated={() =>
@@ -289,11 +342,15 @@ const IssuePanelApp: React.FC = () => {
                 'Failed to resolve conflict.'
               )
             }
+            onCreateRemediation={(pageId) => void handleCreateRemediation(pageId)}
           />
         )}
 
         {state?.latestComplianceReport && (
-          <ComplianceReportCard report={state.latestComplianceReport} />
+          <ComplianceReportCard
+            report={state.latestComplianceReport}
+            isOutdated={isComplianceReportOutdated(state)}
+          />
         )}
 
         {state && allDocs.length === 0 ? (

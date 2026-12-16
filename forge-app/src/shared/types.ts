@@ -3,6 +3,17 @@ export type LifecycleStatus = 'ACTIVE' | 'DEPRECATED' | 'SUPERSEDED' | 'DRAFT';
 export type LinkSource = 'AUTO_CQL' | 'ROVO_AUDIT' | 'MANUAL_PIN';
 export type SyncedTarget = 'CUSTOM_FIELD' | 'MANAGED_COMMENT' | 'REMOTE_LINKS_ONLY' | 'NONE';
 export type AuditLevel = 'AUTO_CQL' | 'ROVO_AUDITED';
+export type IssueStatusCategory = 'new' | 'indeterminate' | 'done';
+
+export interface SpecDriftRuleDiff {
+  fromVersion: number;
+  toVersion: number;
+  addedMust: string[];
+  removedMust: string[];
+  addedMustNot: string[];
+  removedMustNot: string[];
+  detectedAt: string;
+}
 
 export interface ProjectSettings {
   projectKey: string;
@@ -46,6 +57,7 @@ export interface ComplianceReport {
   failCount: number;
   waivedCount: number;
   checks: ComplianceCheckResult[];
+  verifiedSpecVersions?: Record<string, number>;
 }
 
 export interface MatchedDocResult {
@@ -64,6 +76,7 @@ export interface MatchedDocResult {
   verificationChecks: string[];
   pageVersion?: number;
   latestPageVersion?: number;
+  driftDiff?: SpecDriftRuleDiff;
 }
 
 export interface ConflictAlert {
@@ -80,6 +93,8 @@ export interface IssueSpecState {
   issueKey: string;
   projectKey: string;
   issueSummary?: string;
+  issueStatusName?: string;
+  issueStatusCategory?: IssueStatusCategory;
   docs: MatchedDocResult[];
   conflicts: ConflictAlert[];
   resolvedConflictIds?: string[];
@@ -114,6 +129,8 @@ export interface JiraIssueData {
   descriptionText: string;
   labels: string[];
   components: string[];
+  statusName?: string;
+  statusCategory?: IssueStatusCategory;
 }
 
 export interface McpTokenTelemetry {
@@ -156,7 +173,11 @@ export interface McpGuardrailsResponse {
     title: string;
     linkedVersion: number;
     latestVersion: number;
+    driftDiff?: SpecDriftRuleDiff;
   }>;
+  issueStatusCategory?: IssueStatusCategory;
+  shippedDriftDetected?: boolean;
+  complianceReportOutdated?: boolean;
   warnings: Array<{
     pageId: string;
     title: string;
@@ -266,6 +287,8 @@ export interface HubSpecSummary {
   hasDrift: boolean;
   affectedTicketKeys: string[];
   conflictTicketKeys: string[];
+  shippedDriftTicketKeys: string[];
+  latestDriftDiff?: SpecDriftRuleDiff;
   blastRadiusScore: number;
 }
 
@@ -273,9 +296,13 @@ export interface HubTicketSummary {
   issueKey: string;
   projectKey: string;
   issueSummary?: string;
+  issueStatusName?: string;
+  issueStatusCategory?: IssueStatusCategory;
   linkedSpecCount: number;
   activeConflictCount: number;
   driftCount: number;
+  hasShippedDrift: boolean;
+  complianceOutdated: boolean;
   waivedRuleCount: number;
   auditLevel: AuditLevel;
   syncedTarget: SyncedTarget;
@@ -291,6 +318,23 @@ export interface HubTicketSummary {
     isOutdated: boolean;
   }>;
   lastSyncedAt?: string;
+}
+
+export interface HubShippedDriftItem {
+  issueKey: string;
+  projectKey: string;
+  issueSummary?: string;
+  issueStatusName?: string;
+  issueStatusCategory?: IssueStatusCategory;
+  complianceStatus: 'PASSED' | 'FAILED' | 'PARTIAL' | 'PENDING';
+  pageId: string;
+  specTitle: string;
+  specUrl: string;
+  fromVersion: number;
+  toVersion: number;
+  addedRules: string[];
+  removedRules: string[];
+  affectedFiles: string[];
 }
 
 export interface HubConflictTriageItem {
@@ -354,12 +398,14 @@ export interface HubOverviewResponse {
     tickets: number;
     conflicts: number;
     driftSpecs: number;
+    shippedDriftTickets: number;
     waivers: number;
     verifiedTickets: number;
   };
   specs: HubSpecSummary[];
   tickets: HubTicketSummary[];
   conflictQueue: HubConflictTriageItem[];
+  shippedDriftQueue: HubShippedDriftItem[];
   unlinkedSpecs: HubUnlinkedSpec[];
   ruleStats: HubRuleStats;
   waivers: HubWaiverAuditItem[];
@@ -372,8 +418,17 @@ export interface ConfluenceMacroResponse {
   governedTickets: Array<{
     issueKey: string;
     projectKey: string;
-    status: 'CONFLICT' | 'DRIFT' | 'COMPLIANT';
+    status: 'CONFLICT' | 'SHIPPED_DRIFT' | 'DRIFT' | 'COMPLIANT';
+    issueStatusName?: string;
+    issueStatusCategory?: IssueStatusCategory;
+    addedRuleCount?: number;
+    removedRuleCount?: number;
     auditLevel: AuditLevel;
     complianceStatus: 'PASSED' | 'FAILED' | 'PARTIAL' | 'PENDING';
   }>;
+}
+
+export interface CreateRemediationResponse {
+  createdKey: string;
+  summary: string;
 }

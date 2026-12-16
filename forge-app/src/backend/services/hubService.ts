@@ -1,4 +1,11 @@
-import { getEffectiveDocRules } from '../../shared/rules';
+import {
+  computeSpecDriftDiff,
+  getEffectiveDocRules,
+  hasDocDrift,
+  hasRuleLevelChanges,
+  isComplianceReportOutdated,
+  isTicketImplemented,
+} from '../../shared/rules';
 import type {
   ConfluenceCandidate,
   ConfluenceMacroResponse,
@@ -6,21 +13,49 @@ import type {
   HubConflictTriageItem,
   HubOverviewResponse,
   HubRuleStats,
+  HubShippedDriftItem,
   HubSpecSummary,
   HubTicketSummary,
   HubUnlinkedSpec,
   HubWaiverAuditItem,
   IssueSpecState,
+  IssueStatusCategory,
+  SpecDriftRuleDiff,
 } from '../../shared/types';
 import { classifyDocType, detectLifecycleStatus } from './scoringService';
 
-function hasDocDrift(
-  pageVersion?: number,
-  latestPageVersion?: number
-): boolean {
-  return Boolean(
-    latestPageVersion && pageVersion && latestPageVersion > pageVersion
-  );
+function extractAffectedFiles(state: IssueSpecState): string[] {
+  if (!state.latestComplianceReport?.checks) {
+    return [];
+  }
+  const seen = new Set<string>();
+  for (const check of state.latestComplianceReport.checks) {
+    const ev = check.evidence?.trim();
+    if (ev && !seen.has(ev)) {
+      seen.add(ev);
+      if (seen.size >= 5) break;
+    }
+  }
+  return Array.from(seen);
+}
+
+function formatDiffRuleLists(diff?: SpecDriftRuleDiff): {
+  addedRules: string[];
+  removedRules: string[];
+} {
+  if (!diff) {
+    return { addedRules: [], removedRules: [] };
+  }
+  return {
+    addedRules: [
+      ...diff.addedMust.map((r) => `MUST: ${r}`),
+      ...diff.addedMustNot.map((r) => `MUST NOT: ${r}`),
+    ],
+    removedRules: [
+      ...diff.removedMust.map((r) => `MUST: ${r}`),
+      ...diff.removedMustNot.map((r) => `MUST NOT: ${r}`),
+    ],
+  };
 }
 
 /**
@@ -31,6 +66,10 @@ export function buildHubOverview(
   projectKeyFilter?: string,
   options?: {
     issueSummaries?: Record<string, string>;
+    issueMetadata?: Record<
+      string,
+      { summary?: string; statusName?: string; statusCategory?: IssueStatusCategory }
+    >;
     catalogCandidates?: ConfluenceCandidate[];
   }
 ): HubOverviewResponse {
@@ -49,12 +88,15 @@ export function buildHubOverview(
       doc: IssueSpecState['docs'][number];
       affectedTicketKeys: Set<string>;
       conflictTicketKeys: Set<string>;
+      shippedDriftTicketKeys: Set<string>;
+      latestDriftDiff?: SpecDriftRuleDiff;
       hasDrift: boolean;
     }
   >();
 
   const tickets: HubTicketSummary[] = [];
   const conflictQueue: HubConflictTriageItem[] = [];
+  const shippedDriftQueue: HubShippedDriftItem[] = [];
   const waivers: HubWaiverAuditItem[] = [];
   const complianceReports: HubComplianceAuditItem[] = [];
   let activeRulesEnforced = 0;
@@ -63,8 +105,18 @@ export function buildHubOverview(
   let agentChecksPassed = 0;
 
   for (const state of filteredStates) {
+    const meta = options?.issueMetadata?.[state.issueKey];
     const issueSummary =
-      state.issueSummary ?? options?.issueSummaries?.[state.issueKey];
+      meta?.summary ?? state.issueSummary ?? options?.issueSummaries?.[state.issueKey];
+    const issueStatusName = meta?.statusName ?? state.issueStatusName;
+    const issueStatusCategory = meta?.statusCategory ?? state.issueStatusCategory;
+    const implemented = isTicketImplemented({
+      issueStatusCategory,
+      latestComplianceReport: state.latestComplianceReport,
+    });
+    const complianceOutdated = isComplianceReportOutdated(state);
+    const affectedFiles = extractAffectedFiles(state);
+
     const highConflicts = state.conflicts.filter((c) => c.severity === 'HIGH');
     const conflictPageIds = Array.from(
       new Set(highConflicts.flatMap((c) => c.pageIds))
@@ -88,9 +140,29 @@ export function buildHubOverview(
         activeRulesEnforced += eff.activeMust.length + eff.activeMustNot.length;
       }
 
-      const docDrift = hasDocDrift(doc.pageVersion, doc.latestPageVersion);
+      const docDrift = hasDocDrift(doc);
+      const isShippedDriftForDoc = docDrift && implemented;
       if (docDrift) {
         driftPageIds.push(doc.pageId);
+        if (isShippedDriftForDoc) {
+          const { addedRules, removedRules } = formatDiffRuleLists(doc.driftDiff);
+          shippedDriftQueue.push({
+            issueKey: state.issueKey,
+            projectKey: state.projectKey,
+            issueSummary,
+            issueStatusName,
+            issueStatusCategory,
+            complianceStatus: state.latestComplianceReport?.overallStatus ?? 'PENDING',
+            pageId: doc.pageId,
+            specTitle: doc.title,
+            specUrl: doc.url,
+            fromVersion: doc.driftDiff?.fromVersion ?? doc.pageVersion ?? 1,
+            toVersion: doc.driftDiff?.toVersion ?? doc.latestPageVersion ?? 2,
+            addedRules,
+            removedRules,
+            affectedFiles,
+          });
+        }
       }
 
       const existingEntry = specMap.get(doc.pageId);
@@ -101,6 +173,10 @@ export function buildHubOverview(
           conflictTicketKeys: new Set(
             conflictPageSet.has(doc.pageId) ? [state.issueKey] : []
           ),
+          shippedDriftTicketKeys: new Set(
+            isShippedDriftForDoc ? [state.issueKey] : []
+          ),
+          latestDriftDiff: doc.driftDiff,
           hasDrift: docDrift,
         });
       } else {
@@ -108,12 +184,18 @@ export function buildHubOverview(
         if (conflictPageSet.has(doc.pageId)) {
           existingEntry.conflictTicketKeys.add(state.issueKey);
         }
+        if (isShippedDriftForDoc) {
+          existingEntry.shippedDriftTicketKeys.add(state.issueKey);
+        }
         if (docDrift) {
           existingEntry.hasDrift = true;
           existingEntry.doc = {
             ...existingEntry.doc,
             latestPageVersion: doc.latestPageVersion,
           };
+          if (doc.driftDiff && (!existingEntry.latestDriftDiff || hasRuleLevelChanges(doc.driftDiff))) {
+            existingEntry.latestDriftDiff = doc.driftDiff;
+          }
         }
       }
 
@@ -169,9 +251,13 @@ export function buildHubOverview(
       issueKey: state.issueKey,
       projectKey: state.projectKey,
       issueSummary,
+      issueStatusName,
+      issueStatusCategory,
       linkedSpecCount: state.docs.length,
       activeConflictCount: highConflicts.length,
       driftCount: driftPageIds.length,
+      hasShippedDrift: driftPageIds.length > 0 && implemented,
+      complianceOutdated,
       waivedRuleCount,
       auditLevel: state.auditLevel,
       syncedTarget: state.syncedTarget,
@@ -192,40 +278,56 @@ export function buildHubOverview(
   }
 
   const specs: HubSpecSummary[] = Array.from(specMap.values())
-    .map(({ doc, affectedTicketKeys, conflictTicketKeys, hasDrift }) => {
-      const affected = Array.from(affectedTicketKeys).sort();
-      const conflicted = Array.from(conflictTicketKeys).sort();
-      const outdatedBonus =
-        doc.lifecycleStatus === 'DEPRECATED' || doc.lifecycleStatus === 'SUPERSEDED'
-          ? 20
-          : 0;
-      const blastRadiusScore =
-        affected.length * 10 +
-        conflicted.length * 25 +
-        (hasDrift ? 15 : 0) +
-        outdatedBonus;
-
-      return {
-        pageId: doc.pageId,
-        title: doc.title,
-        spaceKey: doc.spaceKey,
-        url: doc.url,
-        docType: doc.docType,
-        lifecycleStatus: doc.lifecycleStatus,
-        supersededByRef: doc.supersededByRef,
-        mustRules: doc.mustRules,
-        mustNotRules: doc.mustNotRules,
-        pageVersion: doc.pageVersion,
-        latestPageVersion: doc.latestPageVersion,
+    .map(
+      ({
+        doc,
+        affectedTicketKeys,
+        conflictTicketKeys,
+        shippedDriftTicketKeys,
+        latestDriftDiff,
         hasDrift,
-        affectedTicketKeys: affected,
-        conflictTicketKeys: conflicted,
-        blastRadiusScore,
-      };
-    })
+      }) => {
+        const affected = Array.from(affectedTicketKeys).sort();
+        const conflicted = Array.from(conflictTicketKeys).sort();
+        const shippedDrift = Array.from(shippedDriftTicketKeys).sort();
+        const outdatedBonus =
+          doc.lifecycleStatus === 'DEPRECATED' || doc.lifecycleStatus === 'SUPERSEDED'
+            ? 20
+            : 0;
+        const blastRadiusScore =
+          affected.length * 10 +
+          conflicted.length * 25 +
+          shippedDrift.length * 25 +
+          (hasDrift ? 15 : 0) +
+          outdatedBonus;
+
+        return {
+          pageId: doc.pageId,
+          title: doc.title,
+          spaceKey: doc.spaceKey,
+          url: doc.url,
+          docType: doc.docType,
+          lifecycleStatus: doc.lifecycleStatus,
+          supersededByRef: doc.supersededByRef,
+          mustRules: doc.mustRules,
+          mustNotRules: doc.mustNotRules,
+          pageVersion: doc.pageVersion,
+          latestPageVersion: doc.latestPageVersion,
+          hasDrift,
+          affectedTicketKeys: affected,
+          conflictTicketKeys: conflicted,
+          shippedDriftTicketKeys: shippedDrift,
+          latestDriftDiff,
+          blastRadiusScore,
+        };
+      }
+    )
     .sort((a, b) => b.blastRadiusScore - a.blastRadiusScore);
 
   tickets.sort((a, b) => {
+    if (a.hasShippedDrift !== b.hasShippedDrift) {
+      return a.hasShippedDrift ? -1 : 1;
+    }
     if (b.activeConflictCount !== a.activeConflictCount) {
       return b.activeConflictCount - a.activeConflictCount;
     }
@@ -274,12 +376,14 @@ export function buildHubOverview(
       tickets: tickets.length,
       conflicts: tickets.reduce((acc, t) => acc + t.activeConflictCount, 0),
       driftSpecs: specs.filter((s) => s.hasDrift).length,
+      shippedDriftTickets: tickets.filter((t) => t.hasShippedDrift).length,
       waivers: waivers.length,
       verifiedTickets: tickets.filter((t) => t.complianceStatus === 'PASSED').length,
     },
     specs,
     tickets,
     conflictQueue,
+    shippedDriftQueue,
     unlinkedSpecs,
     ruleStats,
     waivers,
@@ -292,36 +396,59 @@ export function buildHubOverview(
  */
 export function buildConfluenceMacroStatus(
   pageId: string,
-  states: IssueSpecState[]
+  states: IssueSpecState[],
+  issueMetadata?: Record<
+    string,
+    { summary?: string; statusName?: string; statusCategory?: IssueStatusCategory }
+  >
 ): ConfluenceMacroResponse {
   const normalizedId = String(pageId);
-  const overview = buildHubOverview(states);
+  const overview = buildHubOverview(states, undefined, { issueMetadata });
   const spec = overview.specs.find((s) => s.pageId === normalizedId);
 
   const governedTickets = states
     .filter((s) => s.docs.some((d) => d.pageId === normalizedId))
     .map((s) => {
       const doc = s.docs.find((d) => d.pageId === normalizedId)!;
+      const meta = issueMetadata?.[s.issueKey];
+      const issueStatusName = meta?.statusName ?? s.issueStatusName;
+      const issueStatusCategory = meta?.statusCategory ?? s.issueStatusCategory;
+      const implemented = isTicketImplemented({
+        issueStatusCategory,
+        latestComplianceReport: s.latestComplianceReport,
+      });
+
       const inConflict = s.conflicts.some(
         (c) => c.severity === 'HIGH' && c.pageIds.includes(normalizedId)
       );
-      const inDrift = hasDocDrift(doc.pageVersion, doc.latestPageVersion);
-      const status: 'CONFLICT' | 'DRIFT' | 'COMPLIANT' = inConflict
+      const inDrift = hasDocDrift(doc);
+      const status: 'CONFLICT' | 'SHIPPED_DRIFT' | 'DRIFT' | 'COMPLIANT' = inConflict
         ? 'CONFLICT'
-        : inDrift
-          ? 'DRIFT'
-          : 'COMPLIANT';
+        : inDrift && implemented
+          ? 'SHIPPED_DRIFT'
+          : inDrift
+            ? 'DRIFT'
+            : 'COMPLIANT';
 
       const complianceStatus: 'PASSED' | 'FAILED' | 'PARTIAL' | 'PENDING' =
         s.latestComplianceReport?.overallStatus ?? 'PENDING';
 
-      return {
+      const entry: ConfluenceMacroResponse['governedTickets'][number] = {
         issueKey: s.issueKey,
         projectKey: s.projectKey,
         status,
         auditLevel: s.auditLevel,
         complianceStatus,
       };
+      if (issueStatusName) entry.issueStatusName = issueStatusName;
+      if (issueStatusCategory) entry.issueStatusCategory = issueStatusCategory;
+      if (doc.driftDiff) {
+        entry.addedRuleCount =
+          doc.driftDiff.addedMust.length + doc.driftDiff.addedMustNot.length;
+        entry.removedRuleCount =
+          doc.driftDiff.removedMust.length + doc.driftDiff.removedMustNot.length;
+      }
+      return entry;
     })
     .sort((a, b) => a.issueKey.localeCompare(b.issueKey));
 
@@ -338,7 +465,8 @@ export function buildConfluenceMacroStatus(
 export function markPageDriftAcrossStates(
   pageId: string,
   newVersion: number,
-  states: IssueSpecState[]
+  states: IssueSpecState[],
+  updatedRules?: { mustRules: string[]; mustNotRules: string[] }
 ): IssueSpecState[] {
   if (!pageId || !Number.isFinite(newVersion) || newVersion <= 0) {
     return [];
@@ -353,11 +481,20 @@ export function markPageDriftAcrossStates(
         return doc;
       }
       const knownLatest = doc.latestPageVersion ?? doc.pageVersion ?? 0;
-      if (newVersion > knownLatest) {
+      const versionAdvanced = newVersion > knownLatest;
+      const needsDiff =
+        Boolean(updatedRules) &&
+        newVersion > (doc.pageVersion ?? 0) &&
+        doc.driftDiff?.toVersion !== newVersion;
+
+      if (versionAdvanced || needsDiff) {
         changed = true;
         return {
           ...doc,
-          latestPageVersion: newVersion,
+          latestPageVersion: Math.max(knownLatest, newVersion),
+          driftDiff: updatedRules
+            ? computeSpecDriftDiff(doc, updatedRules, newVersion)
+            : doc.driftDiff,
         };
       }
       return doc;

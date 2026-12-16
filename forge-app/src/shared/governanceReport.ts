@@ -22,6 +22,7 @@ export function formatExecutiveGovernanceReport(
     `| Tracked Jira Tickets | ${overview.totals.tickets} |`,
     `| Active High Conflicts | ${overview.totals.conflicts} |`,
     `| Specs with Drift | ${overview.totals.driftSpecs} |`,
+    `| Shipped Feature Drift (Done/Verified) | ${overview.totals.shippedDriftTickets} |`,
     `| Active Rules Enforced | ${overview.ruleStats.activeRulesEnforced} |`,
     `| Ticket-Specific Custom Rules | ${overview.ruleStats.customRulesCount} |`,
     `| Audited Rule Waivers | ${overview.totals.waivers} |`,
@@ -39,6 +40,30 @@ export function formatExecutiveGovernanceReport(
       lines.push(
         `- **[${c.severity} · ${c.detectedBy}]** ${ticketLabel} — ${c.summary} *(Specs: ${c.specTitles.join(', ') || 'N/A'})*`
       );
+    }
+  }
+
+  lines.push('', '## Shipped Feature Drift (Post-Implementation Spec Changes)');
+  if (overview.shippedDriftQueue.length === 0) {
+    lines.push('- *(No shipped or verified tickets impacted by post-implementation spec changes.)*');
+  } else {
+    for (const d of overview.shippedDriftQueue) {
+      const ticketLabel = d.issueSummary
+        ? `${d.issueKey} (${d.issueSummary})`
+        : d.issueKey;
+      const statusLabel = d.issueStatusName ?? d.complianceStatus;
+      lines.push(
+        `- **${ticketLabel}** [${statusLabel}] · \`${d.specTitle}\` (\`v${d.fromVersion}\` -> \`v${d.toVersion}\`)`
+      );
+      if (d.addedRules.length > 0) {
+        lines.push(`  - Added: ${d.addedRules.join(' | ')}`);
+      }
+      if (d.removedRules.length > 0) {
+        lines.push(`  - Removed: ${d.removedRules.join(' | ')}`);
+      }
+      if (d.affectedFiles.length > 0) {
+        lines.push(`  - Previously Verified Code: ${d.affectedFiles.join(', ')}`);
+      }
     }
   }
 
