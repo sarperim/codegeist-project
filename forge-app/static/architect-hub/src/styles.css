@@ -325,9 +325,10 @@ button, input, select { font: inherit; color: inherit; }
 .sg-prompt {
   all: unset; cursor: pointer; font-size: 12px; color: var(--sg-text-subtle); background: var(--sg-surface-overlay);
   border: 1px solid var(--sg-border); border-radius: 14px; padding: 4px 10px;
-  transition: background-color var(--sg-fast) var(--sg-ease), color var(--sg-fast) var(--sg-ease);
+  box-shadow: 0 1px 2px rgba(9, 30, 66, 0.06);
+  transition: background-color var(--sg-fast) var(--sg-ease), border-color var(--sg-fast) var(--sg-ease), color var(--sg-fast) var(--sg-ease);
 }
-.sg-prompt:hover { background: var(--sg-hover); color: var(--sg-text); }
+.sg-prompt:hover { background: var(--ds-surface-overlay-hovered, #f1f2f4); border-color: var(--sg-brand); color: var(--sg-brand); }
 .sg-composer {
   width: 100%; max-width: 680px; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px;
   background: var(--sg-surface-overlay); border: 1px solid var(--sg-border); border-radius: 12px; box-shadow: var(--sg-shadow-overlay);
