@@ -14,7 +14,34 @@ const POLARITY_TERMS = [
   'mongodb',
   'postgresql',
   'hard-delete',
+  'localstorage',
+  'local storage',
 ];
+
+const NEGATION_OR_MIGRATION_REGEX =
+  /\b(migrate\s+(?:away\s+from|off|from|legacy)|replace|replacing|remove|removing|drop|dropping|eliminate|eliminating|ban|banning|forbid|avoid|avoiding|do\s+not|don't|must\s+not|never|no\s+longer|deprecate|deprecating|without|stop\s+using|instead\s+of|kaldır|kaldir|kullanma|yasakla|yerine)\b/i;
+
+function findAffirmativelyMentionedTerms(issueText: string, forbiddenTerms: Set<string>): string[] {
+  if (!issueText.trim() || forbiddenTerms.size === 0) {
+    return [];
+  }
+  const segments = issueText
+    .split(/[\n.!?;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const violated = new Set<string>();
+  for (const term of forbiddenTerms) {
+    const termRegex = new RegExp(`\\b${escapeRegex(term)}\\b`, 'i');
+    const hasAffirmativeMention = segments.some(
+      (segment) => termRegex.test(segment) && !NEGATION_OR_MIGRATION_REGEX.test(segment)
+    );
+    if (hasAffirmativeMention) {
+      violated.add(term);
+    }
+  }
+  return Array.from(violated);
+}
 
 function escapeRegex(value: string): string {
   return value.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
@@ -49,16 +76,18 @@ function collectMatchingRuleKeys(
 }
 
 /**
- * Two-tier conflict detector:
+ * Three-tier conflict detector:
  * 1. Flags DEPRECATED / SUPERSEDED linked docs.
  * 2. Detects heuristic MUST vs MUST NOT polarity contradictions across ACTIVE docs.
- * 3. Preserves valid Rovo-detected semantic conflicts whose pages remain linked (unless resolved).
+ * 3. Detects direct Ticket text vs ACTIVE doc MUST NOT violations (when issueText is provided).
+ * 4. Preserves valid Rovo-detected semantic conflicts whose pages remain linked (unless resolved).
  */
 export function detectConflicts(
   docs: MatchedDocResult[],
   existingRovoConflicts: ConflictAlert[] = [],
   disabledRules?: Record<string, string[]>,
-  resolvedConflictIds?: string[]
+  resolvedConflictIds?: string[],
+  issueText?: string
 ): ConflictAlert[] {
   const alerts: ConflictAlert[] = [];
   const seenIds = new Set<string>();
@@ -149,7 +178,39 @@ export function detectConflicts(
     }
   }
 
-  // 3. Preserve Rovo semantic conflicts if their referenced pages are still linked and not resolved
+  // 3. Heuristic Ticket text vs ACTIVE doc MUST NOT check
+  if (issueText && issueText.trim().length > 0) {
+    for (const doc of activeDocs) {
+      const id = `heuristic:ticket:${doc.pageId}`;
+      if (seenIds.has(id) || resolvedSet.has(id)) {
+        continue;
+      }
+      const eff = getEffectiveDocRules(doc, disabledRules);
+      const forbiddenTerms = extractTerms(eff.activeMustNot);
+      const violatedTerms = findAffirmativelyMentionedTerms(issueText, forbiddenTerms);
+      if (violatedTerms.length > 0) {
+        seenIds.add(id);
+        const matchingKeys = collectMatchingRuleKeys(
+          eff.activeMustNot,
+          'MUST_NOT',
+          violatedTerms
+        );
+        alerts.push({
+          id,
+          severity: 'HIGH',
+          pageIds: [doc.pageId],
+          summary: `Ticket proposes (${violatedTerms.join(', ')}) which violates MUST NOT rules in "${doc.title}".`,
+          recommendation: `Align this ticket with "${doc.title}" or request a documented rule waiver from an architect before implementation.`,
+          detectedBy: 'HEURISTIC',
+          conflictingRuleKeys: {
+            [doc.pageId]: matchingKeys,
+          },
+        });
+      }
+    }
+  }
+
+  // 4. Preserve Rovo semantic conflicts if their referenced pages are still linked and not resolved
   for (const rovoAlert of existingRovoConflicts) {
     if (
       rovoAlert.detectedBy === 'ROVO' &&

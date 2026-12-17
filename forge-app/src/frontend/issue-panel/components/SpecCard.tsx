@@ -310,7 +310,7 @@ export const SpecCard: React.FC<SpecCardProps> = ({
     return (
       <Box key={`${ruleType}-${idx}`} xcss={conflictRuleStyle}>
         <Stack space="space.050">
-          <Inline space="space.075" alignBlock="center">
+          <Inline space="space.075" alignBlock="center" shouldWrap>
             <Lozenge appearance="removed" isBold>
               CONFLICT
             </Lozenge>
@@ -326,8 +326,8 @@ export const SpecCard: React.FC<SpecCardProps> = ({
   return (
     <Box xcss={hasHighConflict ? conflictCardStyle : cardStyle}>
       <Stack space="space.100">
-        <Inline spread="space-between" alignBlock="center">
-          <Inline space="space.075" alignBlock="center">
+        <Inline spread="space-between" alignBlock="center" shouldWrap rowSpace="space.050">
+          <Inline space="space.050" alignBlock="center" shouldWrap rowSpace="space.050">
             <Lozenge appearance="inprogress">{formatDocTypeLabel(doc.docType)}</Lozenge>
             {doc.lifecycleStatus !== 'ACTIVE' && (
               <Lozenge appearance={getStatusAppearance(doc.lifecycleStatus)}>
@@ -355,7 +355,7 @@ export const SpecCard: React.FC<SpecCardProps> = ({
             )}
           </Inline>
 
-          <Inline space="space.050">
+          <Inline space="space.050" shouldWrap>
             <Button
               appearance="subtle"
               onClick={() => onToggleExpand(doc.pageId)}

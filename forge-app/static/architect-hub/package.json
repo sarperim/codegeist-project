@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "vite build"
+    "build": "vite build",
+    "dev:mock": "SG_MOCK_BRIDGE=1 vite"
   },
   "dependencies": {
     "@forge/bridge": "^7.5.0",

@@ -210,4 +210,66 @@ describe('conflictService', () => {
       )
     ).toBe(false);
   });
+
+  it('detects HIGH conflict when ticket text affirmatively proposes a term forbidden by MUST NOT', () => {
+    const graphqlOnly = makeDoc({
+      pageId: '30',
+      title: 'ADR-030: Public Partner API Must Use GraphQL Only',
+      mustRules: ['Serve every new public partner endpoint through GraphQL.'],
+      mustNotRules: ['Expose new REST endpoints on the public API gateway, including webhook routes.'],
+    });
+
+    const alerts = detectConflicts(
+      [graphqlOnly],
+      [],
+      undefined,
+      undefined,
+      'Expose public REST webhook gateway endpoint for GraphQL billing clients'
+    );
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].id).toBe('heuristic:ticket:30');
+    expect(alerts[0].severity).toBe('HIGH');
+    expect(alerts[0].detectedBy).toBe('HEURISTIC');
+    expect(alerts[0].summary).toContain('rest');
+    expect(alerts[0].conflictingRuleKeys?.['30']).toEqual([
+      makeRuleKey(
+        'MUST_NOT',
+        'Expose new REST endpoints on the public API gateway, including webhook routes.'
+      ),
+    ]);
+
+    const waived = detectConflicts(
+      [graphqlOnly],
+      [],
+      {
+        '30': [
+          makeRuleKey(
+            'MUST_NOT',
+            'Expose new REST endpoints on the public API gateway, including webhook routes.'
+          ),
+        ],
+      },
+      undefined,
+      'Expose public REST webhook gateway endpoint for GraphQL billing clients'
+    );
+    expect(waived).toHaveLength(0);
+  });
+
+  it('does not false-positive on migration or removal tickets mentioning a MUST NOT term', () => {
+    const drizzleAdr = makeDoc({
+      pageId: '40',
+      title: 'ADR-002: Database Access via Drizzle ORM Repositories',
+      mustRules: ['Route all PostgreSQL reads and writes through Drizzle ORM repositories.'],
+      mustNotRules: ['Import @prisma/client or instantiate Prisma Client anywhere in the codebase.'],
+    });
+
+    const alerts = detectConflicts(
+      [drizzleAdr],
+      [],
+      undefined,
+      undefined,
+      'Migrate legacy Prisma Client subscription queries to PostgreSQL Drizzle repositories'
+    );
+    expect(alerts).toHaveLength(0);
+  });
 });

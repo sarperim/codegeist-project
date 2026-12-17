@@ -197,7 +197,7 @@ const IssuePanelApp: React.FC = () => {
         )}
 
         <Stack space="space.075">
-          <Inline space="space.075" alignBlock="center">
+          <Inline space="space.075" alignBlock="center" shouldWrap rowSpace="space.050">
             <Text>
               <Strong>
                 {`${allDocs.length} Linked ${allDocs.length === 1 ? 'Spec' : 'Specs'}`}
@@ -224,7 +224,7 @@ const IssuePanelApp: React.FC = () => {
             )}
           </Inline>
 
-          <Inline space="space.050">
+          <Inline space="space.050" shouldWrap rowSpace="space.050">
             {rovoAvailable ? (
               <Button
                 appearance="primary"

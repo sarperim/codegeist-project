@@ -123,7 +123,8 @@ export async function scanIssue(
     mergedDocs,
     existing?.conflicts,
     existing?.disabledRules,
-    existing?.resolvedConflictIds
+    existing?.resolvedConflictIds,
+    `${issue.summary}\n${issue.descriptionText}`
   );
 
   let nextState: IssueSpecState = {
@@ -183,7 +184,8 @@ export async function removeIssueDoc(
     docs,
     existing?.conflicts,
     pruned.disabledRules,
-    existing?.resolvedConflictIds
+    existing?.resolvedConflictIds,
+    existing?.issueSummary
   );
 
   let nextState: IssueSpecState = {
@@ -242,7 +244,8 @@ export async function pinIssueDoc(
     docs,
     existing?.conflicts,
     existing?.disabledRules,
-    existing?.resolvedConflictIds
+    existing?.resolvedConflictIds,
+    existing?.issueSummary
   );
 
   let nextState: IssueSpecState = {
@@ -336,7 +339,8 @@ export async function applyRovoAudit(
     mergedDocs,
     normalizedRovoConflicts,
     existing?.disabledRules,
-    undefined
+    undefined,
+    `${issue.summary}\n${issue.descriptionText}`
   );
 
   let nextState: IssueSpecState = {
@@ -543,7 +547,8 @@ export async function toggleIssueRule(
     existing.docs,
     existing.conflicts,
     nextDisabled,
-    existing.resolvedConflictIds
+    existing.resolvedConflictIds,
+    existing.issueSummary
   );
 
   let nextState: IssueSpecState = {
@@ -631,7 +636,8 @@ export async function resolveIssueConflict(
     existing.docs,
     existing.conflicts,
     existing.disabledRules,
-    resolvedConflictIds
+    resolvedConflictIds,
+    existing.issueSummary
   );
 
   let nextState: IssueSpecState = {
@@ -677,7 +683,8 @@ export async function dismissOutdatedDocs(
     docs,
     existing.conflicts,
     pruned.disabledRules,
-    existing.resolvedConflictIds
+    existing.resolvedConflictIds,
+    existing.issueSummary
   );
 
   let nextState: IssueSpecState = {
@@ -1029,7 +1036,8 @@ export async function migrateSupersededSpec(
       docs,
       state.conflicts,
       pruned.disabledRules,
-      state.resolvedConflictIds
+      state.resolvedConflictIds,
+      state.issueSummary
     );
 
     const settings = await getProjectSettings(state.projectKey);

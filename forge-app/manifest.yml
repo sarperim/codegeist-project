@@ -39,6 +39,16 @@ modules:
       title: SpecGuard — Agent Specs & ADRs
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
 
+  jira:issueContext:
+    - key: specguard-issue-context
+      resource: issue-panel-ui
+      render: native
+      resolver:
+        function: panel-resolver
+      title: SpecGuard
+      label: SpecGuard
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
   jira:projectSettingsPage:
     - key: specguard-project-settings
       resource: project-settings-ui
