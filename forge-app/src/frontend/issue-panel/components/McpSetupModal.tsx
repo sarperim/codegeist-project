@@ -73,7 +73,7 @@ ${JSON.stringify(
         },
         specguard: {
           command: 'npx',
-          args: ['-y', 'mcp-remote', SPECGUARD_MCP_URL],
+          args: ['-y', 'mcp-remote', SPECGUARD_MCP_URL, '--protocol', 'auto'],
         },
       },
     },
