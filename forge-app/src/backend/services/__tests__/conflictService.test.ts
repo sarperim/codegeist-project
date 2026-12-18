@@ -272,4 +272,66 @@ describe('conflictService', () => {
     );
     expect(alerts).toHaveLength(0);
   });
+
+  it('does not false-positive on "encrypt data at rest" vs "REST endpoints" or "session timeout"', () => {
+    const encryptionPolicy = makeDoc({
+      pageId: '50',
+      title: 'SEC-001: Encryption & Idle Timeout Standard',
+      mustRules: [
+        'Encrypt all customer data at rest with AES-256-GCM.',
+        'Enforce a 30-minute session timeout for idle operator consoles.',
+      ],
+    });
+    const graphqlAndJwt = makeDoc({
+      pageId: '51',
+      title: 'ADR-006: GraphQL & Stateless Auth',
+      mustRules: ['Serve public APIs through GraphQL with stateless JWT auth.'],
+      mustNotRules: [
+        'Expose new REST endpoints on the public gateway.',
+        'Store server-side session cookies in API microservices.',
+      ],
+    });
+
+    expect(detectConflicts([encryptionPolicy, graphqlAndJwt])).toHaveLength(0);
+  });
+
+  it('detects dynamic conflicts beyond the built-in term list (MEDIUM) and upgrades via custom conflictTerms (HIGH)', () => {
+    const kafkaMandate = makeDoc({
+      pageId: '60',
+      title: 'ADR-014: Event Streaming via Kafka',
+      mustRules: ['Publish all billing domain events to Kafka topics.'],
+    });
+    const kafkaBan = makeDoc({
+      pageId: '61',
+      title: 'ADR-019: Serverless Messaging Standard',
+      mustRules: ['Use managed SQS FIFO queues for asynchronous jobs.'],
+      mustNotRules: ['Introduce Kafka clusters or Kafka producers in the monolith.'],
+    });
+
+    const dynamicAlerts = detectConflicts([kafkaMandate, kafkaBan]);
+    expect(dynamicAlerts).toHaveLength(1);
+    expect(dynamicAlerts[0].severity).toBe('MEDIUM');
+    expect(dynamicAlerts[0].summary.toLowerCase()).toContain('kafka');
+    expect(dynamicAlerts[0].conflictingRuleKeys?.['60']).toHaveLength(1);
+    expect(dynamicAlerts[0].conflictingRuleKeys?.['61']).toHaveLength(1);
+
+    const upgradedAlerts = detectConflicts(
+      [kafkaMandate, kafkaBan],
+      [],
+      undefined,
+      undefined,
+      undefined,
+      ['kafka']
+    );
+    expect(upgradedAlerts).toHaveLength(1);
+    expect(upgradedAlerts[0].severity).toBe('HIGH');
+
+    const resolvedAlerts = detectConflicts(
+      [kafkaMandate, kafkaBan],
+      [],
+      undefined,
+      ['heuristic:60:61']
+    );
+    expect(resolvedAlerts).toHaveLength(0);
+  });
 });

@@ -68,9 +68,9 @@ export function normalizeStatusCategory(key?: string): IssueStatusCategory {
 
 export async function getIssue(
   issueKey: string,
-  _useUserContext = false
+  useUserContext = false
 ): Promise<JiraIssueData> {
-  const client = api.asApp();
+  const client = useUserContext ? api.asUser() : api.asApp();
   const res = await client.requestJira(
     route`/rest/api/3/issue/${issueKey}?fields=summary,description,labels,components,project,status`
   );
@@ -112,6 +112,15 @@ export async function getIssue(
 export interface JiraRemoteLink {
   id: number;
   globalId?: string;
+  object?: {
+    url?: string;
+    title?: string;
+    summary?: string;
+  };
+}
+
+export function buildRemoteLinkTitle(doc: MatchedDocResult): string {
+  return `[${doc.docType}] ${doc.title} (${doc.lifecycleStatus})`;
 }
 
 export async function getRemoteLinks(issueKey: string): Promise<JiraRemoteLink[]> {
@@ -143,7 +152,7 @@ export async function upsertRemoteLink(
         relationship: 'governed by',
         object: {
           url: doc.url,
-          title: `[${doc.docType}] ${doc.title} (${doc.lifecycleStatus})`,
+          title: buildRemoteLinkTitle(doc),
           summary: doc.rationale,
         },
       }),
@@ -462,7 +471,8 @@ export async function getJiraUserDisplayName(
 }
 
 export async function getIssueMetadataByKeys(
-  issueKeys: string[]
+  issueKeys: string[],
+  useUserContext = false
 ): Promise<Record<string, JiraIssueMetadata>> {
   const validKeys = Array.from(
     new Set(
@@ -478,7 +488,8 @@ export async function getIssueMetadataByKeys(
 
   try {
     const jql = `key in (${validKeys.join(',')})`;
-    const res = await api.asApp().requestJira(
+    const client = useUserContext ? api.asUser() : api.asApp();
+    const res = await client.requestJira(
       route`/rest/api/3/search/jql?jql=${jql}&fields=summary,status&maxResults=100`
     );
     if (!res.ok) {
@@ -752,7 +763,8 @@ export async function createTechDebtFollowUpTicket(params: {
 
 export async function listRecentOpenProjectIssues(
   projectKey?: string,
-  maxResults = 30
+  maxResults = 30,
+  useUserContext = false
 ): Promise<
   Array<{
     issueKey: string;
@@ -769,7 +781,8 @@ export async function listRecentOpenProjectIssues(
     const jql = normalizedProject
       ? `project = "${normalizedProject}" AND statusCategory != Done ORDER BY updated DESC`
       : 'statusCategory != Done AND updated >= -365d ORDER BY updated DESC';
-    const res = await api.asApp().requestJira(
+    const client = useUserContext ? api.asUser() : api.asApp();
+    const res = await client.requestJira(
       route`/rest/api/3/search/jql?jql=${jql}&fields=summary,description,status,project&maxResults=${maxResults}`
     );
     if (!res.ok) {
@@ -813,14 +826,16 @@ export async function listRecentOpenProjectIssues(
 
 export async function listRecentJiraIssueKeys(
   projectKey?: string,
-  maxResults = 15
+  maxResults = 15,
+  useUserContext = false
 ): Promise<Array<{ issueKey: string; projectKey: string }>> {
   const normalizedProject = projectKey?.trim().toUpperCase();
   try {
     const jql = normalizedProject
       ? `project = "${normalizedProject}" ORDER BY updated DESC`
       : 'updated >= -365d ORDER BY updated DESC';
-    const res = await api.asApp().requestJira(
+    const client = useUserContext ? api.asUser() : api.asApp();
+    const res = await client.requestJira(
       route`/rest/api/3/search/jql?jql=${jql}&fields=project&maxResults=${maxResults}`
     );
     if (!res.ok) {
@@ -846,4 +861,52 @@ export async function listRecentJiraIssueKeys(
   } catch {
     return [];
   }
+}
+
+/**
+ * Returns the uppercase keys of Jira projects the calling user has permission to browse.
+ * Fails closed (returns empty Set) on API errors to prevent cross-project data leakage (NFR-04).
+ */
+export async function getBrowsableProjectKeys(
+  useUserContext = true
+): Promise<Set<string>> {
+  const keys = new Set<string>();
+  const client = useUserContext ? api.asUser() : api.asApp();
+  let startAt = 0;
+  const maxResults = 100;
+
+  try {
+    while (startAt < 500) {
+      const res = await client.requestJira(
+        route`/rest/api/3/project/search?action=browse&startAt=${startAt}&maxResults=${maxResults}`
+      );
+      if (!res.ok) {
+        const errText = await res.text();
+        console.warn(
+          `getBrowsableProjectKeys failed (${res.status}): ${errText.slice(0, 200)}`
+        );
+        return keys;
+      }
+
+      const data = (await res.json()) as {
+        values?: Array<{ key?: string }>;
+        isLast?: boolean;
+      };
+      const values = data.values ?? [];
+      for (const project of values) {
+        if (project.key) {
+          keys.add(project.key.trim().toUpperCase());
+        }
+      }
+
+      if (data.isLast || values.length < maxResults) {
+        break;
+      }
+      startAt += values.length;
+    }
+  } catch (err) {
+    console.warn('getBrowsableProjectKeys error:', err);
+  }
+
+  return keys;
 }

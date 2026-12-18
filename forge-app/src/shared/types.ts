@@ -23,6 +23,8 @@ export interface ProjectSettings {
   autoSync: boolean;
   minConfidence: number;
   commentFallback: boolean;
+  conflictTerms?: string[];
+  gateFailClosed?: boolean;
 }
 
 export interface CustomTicketRule {
@@ -79,6 +81,8 @@ export interface MatchedDocResult {
   pageVersion?: number;
   latestPageVersion?: number;
   driftDiff?: SpecDriftRuleDiff;
+  truncatedRuleCount?: number;
+  sourceChars?: number;
 }
 
 export interface ConflictAlert {
@@ -154,6 +158,7 @@ export interface McpGuardrailsResponse {
     confidence: number;
     mustRules: string[];
     mustNotRules: string[];
+    truncatedRuleCount?: number;
   }>;
   customRules: Array<{
     id: string;
@@ -487,6 +492,12 @@ export interface HubOverviewResponse {
   ruleStats: HubRuleStats;
   waivers: HubWaiverAuditItem[];
   complianceReports: HubComplianceAuditItem[];
+  resyncProgress?: {
+    processed: number;
+    total: number;
+    remaining: number;
+    nextOffset: number;
+  };
 }
 
 export interface ConfluenceMacroResponse {

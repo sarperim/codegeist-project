@@ -118,7 +118,7 @@ export async function searchCandidatePages(
 ): Promise<ConfluenceCandidate[]> {
   const cql = buildCqlQuery(settings.spaces, settings.labels, options?.query);
   const limit = Math.min(options?.limit ?? MAX_CANDIDATES, MAX_CANDIDATES);
-  const client = api.asApp();
+  const client = options?.useUserContext ? api.asUser() : api.asApp();
 
   const res = await client.requestConfluence(
     route`/wiki/rest/api/content/search?cql=${cql}&expand=body.storage,metadata.labels,space,version&limit=${limit}`
@@ -195,9 +195,9 @@ export async function findReplacementPage(
 
 export async function getPageById(
   pageId: string,
-  _useUserContext = false
+  useUserContext = false
 ): Promise<ConfluenceCandidate | null> {
-  const client = api.asApp();
+  const client = useUserContext ? api.asUser() : api.asApp();
   const res = await client.requestConfluence(
     route`/wiki/api/v2/pages/${pageId}?body-format=storage`
   );
@@ -264,14 +264,15 @@ export async function getPageById(
 }
 
 export async function getLatestPageVersions(
-  pageIds: string[]
+  pageIds: string[],
+  useUserContext = false
 ): Promise<Record<string, number>> {
   const uniqueIds = Array.from(new Set(pageIds.filter(Boolean)));
   if (uniqueIds.length === 0) {
     return {};
   }
 
-  const client = api.asApp();
+  const client = useUserContext ? api.asUser() : api.asApp();
   const settled = await Promise.allSettled(
     uniqueIds.map(async (pageId) => {
       const res = await client.requestConfluence(
@@ -297,10 +298,10 @@ export async function getLatestPageVersions(
 }
 
 export async function listSpaces(
-  _useUserContext = false
+  useUserContext = false
 ): Promise<Array<{ key: string; name: string }>> {
   try {
-    const client = api.asApp();
+    const client = useUserContext ? api.asUser() : api.asApp();
     const v2Res = await client.requestConfluence(
       route`/wiki/api/v2/spaces?limit=50`
     );

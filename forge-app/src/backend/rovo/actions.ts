@@ -99,6 +99,9 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
       confidence: d.confidence,
       mustRules: eff.activeMust,
       mustNotRules: eff.activeMustNot,
+      ...(d.truncatedRuleCount && d.truncatedRuleCount > 0
+        ? { truncatedRuleCount: d.truncatedRuleCount }
+        : {}),
     };
   });
 
@@ -146,9 +149,17 @@ export function buildMcpGuardrailsResponse(state: IssueSpecState): McpGuardrails
   const estimatedContextTokens = estimateTokens(
     JSON.stringify({ activeSpecs, customRules, waivedRules, conflicts: state.conflicts })
   );
+  const rawFullDocsTokens = activeDocs.reduce(
+    (sum, doc) =>
+      sum +
+      (doc.sourceChars && doc.sourceChars > 0
+        ? Math.max(1, Math.ceil(doc.sourceChars / 4))
+        : 1200),
+    0
+  );
   const estimatedFullDocsTokens = Math.max(
     estimatedContextTokens,
-    activeSpecs.length * 1200
+    rawFullDocsTokens
   );
   const compressionRatioPercent =
     estimatedFullDocsTokens > 0
@@ -248,7 +259,7 @@ export async function rovoFindSpecs(payload: {
   const settings = await getProjectSettings(projectKey);
   const candidates = await searchCandidatePages(settings, {
     query: payload?.query,
-    useUserContext: false,
+    useUserContext: true,
     limit: 15,
   });
 
@@ -274,7 +285,7 @@ export async function rovoGetState(payload: { issueKey?: string }) {
   }
 
   const [issue, state] = await Promise.all([
-    getIssue(issueKey, false),
+    getIssue(issueKey, true),
     getIssueState(issueKey),
   ]);
   const settings = await getProjectSettings(issue.projectKey);
@@ -317,7 +328,9 @@ export async function rovoSaveGuardrails(payload: {
     []
   );
 
-  const saved = await applyRovoAudit(issueKey, docs, conflicts);
+  const saved = await applyRovoAudit(issueKey, docs, conflicts, {
+    useUserContext: true,
+  });
   return {
     issueKey: saved.issueKey,
     syncedTarget: saved.syncedTarget,
@@ -331,13 +344,15 @@ export async function rovoSaveGuardrails(payload: {
 // --- Forge-Hosted MCP Tools (rovo:mcp) ---
 
 async function ensureIssueState(issueKey: string): Promise<IssueSpecState> {
+  // Enforce caller read permission on the target Jira issue before returning stored KVS state (NFR-04)
+  await getIssue(issueKey, true);
   const existing = await getIssueState(issueKey);
   if (existing) {
     return existing;
   }
   const result = await scanIssue(issueKey, undefined, {
     force: true,
-    useUserContext: false,
+    useUserContext: true,
   });
   return result.state;
 }
@@ -457,11 +472,15 @@ export async function mcpSubmitComplianceReport(payload: {
     throw new Error('checksJson must be a non-empty JSON array of { ruleText, status, evidence }.');
   }
 
-  const saved = await submitComplianceReport(issueKey, {
-    agentName: payload?.agentName,
-    summary: payload?.summary,
-    checks,
-  });
+  const saved = await submitComplianceReport(
+    issueKey,
+    {
+      agentName: payload?.agentName,
+      summary: payload?.summary,
+      checks,
+    },
+    { useUserContext: true }
+  );
 
   return {
     issueKey: saved.issueKey,

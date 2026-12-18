@@ -15,6 +15,7 @@ export function computeSourceHash(issue: JiraIssueData): string {
     normalizeText(issue.summary),
     normalizeText(issue.descriptionText),
     [...issue.labels].map((l) => l.toLowerCase()).sort().join(','),
+    [...issue.components].map((c) => c.toLowerCase()).sort().join(','),
   ].join('\n');
 
   return createHash('sha256').update(payload).digest('hex');

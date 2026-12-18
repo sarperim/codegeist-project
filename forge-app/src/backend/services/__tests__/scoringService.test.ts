@@ -163,4 +163,66 @@ describe('scoringService', () => {
     expect(classifyDocType('Design Doc: Webhook Retry Queue', ['design-doc'])).toBe('ARCHITECTURE');
     expect(classifyDocType('SOC2 Audit Logging Standard', ['security-policy'])).toBe('SECURITY');
   });
+
+  it('retains up to 15 rules per category, reports truncatedRuleCount above cap, and prefers uppercase RFC-2119 keywords', () => {
+    const lines = [
+      'Context',
+      'We always try to keep service responses fast and predictable for teams.',
+      'Teams do not typically deploy on Friday evenings unless required.',
+      ...Array.from(
+        { length: 17 },
+        (_, idx) => `- MUST: Enforce guardrail requirement number ${idx + 1} across services.`
+      ),
+      '- MUST NOT: Bypass centralized request validation middleware.',
+    ].join('\n');
+
+    const extracted = extractRules(lines, 'ADR-020');
+    expect(extracted.mustRules).toHaveLength(15);
+    expect(extracted.mustNotRules).toHaveLength(1);
+    expect(extracted.truncatedRuleCount).toBe(2);
+    // Lowercase prose lines should not pollute extracted rules when uppercase RFC-2119 rules exist
+    expect(
+      extracted.mustRules.some((r) => r.includes('keep service responses fast'))
+    ).toBe(false);
+    expect(
+      extracted.mustNotRules.some((r) => r.includes('deploy on Friday'))
+    ).toBe(false);
+  });
+
+  it('populates sourceChars and truncatedRuleCount on scored candidates', () => {
+    const issue: JiraIssueData = {
+      issueKey: 'PROJ-20',
+      projectKey: 'PROJ',
+      summary: 'Enforce Kafka messaging baseline',
+      descriptionText: 'Configure Kafka producers with schema registry.',
+      labels: ['kafka'],
+      components: ['messaging'],
+    };
+    const body = [
+      'Kafka Messaging Standard',
+      ...Array.from(
+        { length: 16 },
+        (_, idx) => `- MUST: Configure Kafka producer setting ${idx + 1} with schema registry.`
+      ),
+    ].join('\n');
+
+    const matched = scoreCandidates(
+      issue,
+      [
+        {
+          pageId: '501',
+          title: 'ADR-014: Kafka Messaging Standard',
+          spaceKey: 'ENG',
+          url: 'https://example.atlassian.net/wiki/501',
+          labels: ['adr', 'kafka'],
+          plainText: body,
+        },
+      ],
+      30
+    );
+
+    expect(matched).toHaveLength(1);
+    expect(matched[0].sourceChars).toBe(body.length);
+    expect(matched[0].truncatedRuleCount).toBe(1);
+  });
 });

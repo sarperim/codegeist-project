@@ -6,18 +6,26 @@ import type {
 } from '../../shared/types';
 import { getLatestPageVersions, getPageById } from '../services/confluenceService';
 import { buildConfluenceMacroStatus } from '../services/hubService';
-import { getIssueMetadataByKeys } from '../services/jiraApiService';
+import {
+  getBrowsableProjectKeys,
+  getIssueMetadataByKeys,
+} from '../services/jiraApiService';
 import { listAllIssueStates } from '../services/kvsService';
 import { extractRules } from '../services/scoringService';
 import { migrateSupersededSpec } from '../services/specOrchestrator';
 
 const resolver = new Resolver();
 
+function resolveMacroPageId(context: unknown, payloadPageId?: string): string {
+  const extContent = (
+    context as { extension?: { content?: { id?: string } } } | undefined
+  )?.extension?.content;
+  return String(extContent?.id ?? payloadPageId ?? '').trim();
+}
+
 resolver.define('getMacroStatus', async (req): Promise<ConfluenceMacroResponse> => {
   const payload = (req.payload ?? {}) as { pageId?: string };
-  const extContent = (req.context as { extension?: { content?: { id?: string } } } | undefined)
-    ?.extension?.content;
-  const pageId = String(payload.pageId ?? extContent?.id ?? '').trim();
+  const pageId = resolveMacroPageId(req.context, payload.pageId);
 
   if (!pageId) {
     return {
@@ -26,15 +34,21 @@ resolver.define('getMacroStatus', async (req): Promise<ConfluenceMacroResponse> 
     };
   }
 
-  const states = await listAllIssueStates(100);
+  const [allStates, browsableProjects] = await Promise.all([
+    listAllIssueStates(100),
+    getBrowsableProjectKeys(true),
+  ]);
+  const states = allStates.filter((s) =>
+    browsableProjects.has(s.projectKey.toUpperCase())
+  );
   const affectedKeys = states
     .filter((s) => s.docs.some((d) => d.pageId === pageId))
     .map((s) => s.issueKey);
 
   try {
     const [versions, issueMetadata] = await Promise.all([
-      getLatestPageVersions([pageId]),
-      getIssueMetadataByKeys(affectedKeys),
+      getLatestPageVersions([pageId], true),
+      getIssueMetadataByKeys(affectedKeys, true),
     ]);
     const liveVersion = versions[pageId];
     let updatedRules: { mustRules: string[]; mustNotRules: string[] } | undefined;
@@ -50,7 +64,7 @@ resolver.define('getMacroStatus', async (req): Promise<ConfluenceMacroResponse> 
         )
       );
       if (needsDiff) {
-        const page = await getPageById(pageId, false).catch(() => undefined);
+        const page = await getPageById(pageId, true).catch(() => undefined);
         if (page) {
           updatedRules = extractRules(page.plainText, page.title);
         }
@@ -88,20 +102,21 @@ resolver.define(
     req
   ): Promise<{ migration: MigrateSupersedeResponse; macro: ConfluenceMacroResponse }> => {
     const payload = (req.payload ?? {}) as { oldPageId?: string };
-    const extContent = (
-      req.context as { extension?: { content?: { id?: string } } } | undefined
-    )?.extension?.content;
-    const oldPageId = String(payload.oldPageId ?? extContent?.id ?? '').trim();
+    const oldPageId = resolveMacroPageId(req.context, payload.oldPageId);
     if (!oldPageId) {
       throw new Error('oldPageId is required');
     }
 
-    const migration = await migrateSupersededSpec(oldPageId);
-    const states = await listAllIssueStates(100);
+    const browsableProjects = await getBrowsableProjectKeys(true);
+    const migration = await migrateSupersededSpec(oldPageId, undefined, browsableProjects);
+    const allStates = await listAllIssueStates(100);
+    const states = allStates.filter((s) =>
+      browsableProjects.has(s.projectKey.toUpperCase())
+    );
     const affectedKeys = states
       .filter((s) => s.docs.some((d) => d.pageId === oldPageId))
       .map((s) => s.issueKey);
-    const issueMetadata = await getIssueMetadataByKeys(affectedKeys);
+    const issueMetadata = await getIssueMetadataByKeys(affectedKeys, true);
     const macro = buildConfluenceMacroStatus(oldPageId, states, issueMetadata);
     return { migration, macro };
   }

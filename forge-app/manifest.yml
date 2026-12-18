@@ -169,6 +169,7 @@ modules:
         projectKey:
           title: Project Key
           type: string
+          required: true
           description: Jira project key (e.g. PROJ)
         query:
           title: Search Query
@@ -184,6 +185,7 @@ modules:
         issueKey:
           title: Issue Key
           type: string
+          required: true
           description: Jira issue key (e.g. PROJ-12)
     - key: save-issue-guardrails
       name: Save Issue Guardrails
@@ -195,10 +197,12 @@ modules:
         issueKey:
           title: Issue Key
           type: string
+          required: true
           description: Jira issue key (e.g. PROJ-12)
         docsJson:
           title: Audited Docs JSON
           type: string
+          required: true
           description: JSON array of MatchedDocResult objects
         conflictsJson:
           title: Conflicts JSON
@@ -214,6 +218,7 @@ modules:
         issueKey:
           title: Issue Key
           type: string
+          required: true
           description: Jira issue key (e.g. PROJ-12)
     - key: mcp-search-specs
       name: Search Architecture Specs
@@ -225,10 +230,12 @@ modules:
         projectKey:
           title: Project Key
           type: string
+          required: true
           description: Jira project key (e.g. PROJ)
         query:
           title: Search Query
           type: string
+          required: true
           description: Technical keywords or feature description
     - key: mcp-get-checklist
       name: Get Compliance Checklist
@@ -240,6 +247,7 @@ modules:
         issueKey:
           title: Issue Key
           type: string
+          required: true
           description: Jira issue key (e.g. PROJ-12)
     - key: mcp-submit-compliance-report
       name: Submit Compliance Report
@@ -252,6 +260,7 @@ modules:
         issueKey:
           title: Issue Key
           type: string
+          required: true
           description: Jira issue key (e.g. PROJ-12)
         agentName:
           title: Agent Name
@@ -264,6 +273,7 @@ modules:
         checksJson:
           title: Checks JSON
           type: string
+          required: true
           description: JSON array of { ruleText, status ("PASS"|"FAIL"|"WAIVED"), evidence } objects
 
   function:

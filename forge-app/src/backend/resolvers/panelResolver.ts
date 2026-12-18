@@ -27,6 +27,45 @@ import {
 
 const resolver = new Resolver();
 
+export interface PanelRequestContext {
+  accountId?: string;
+  extension?: {
+    issue?: { key?: string; id?: string };
+    project?: { key?: string; id?: string };
+  };
+}
+
+/**
+ * Extracts the trusted Jira issue key strictly from Forge request context
+ * rather than trusting client-supplied payload fields (NFR-04).
+ */
+export function resolveContextIssueKey(context: unknown): string {
+  const ext = (context as PanelRequestContext | undefined)?.extension;
+  const issueKey = ext?.issue?.key?.trim();
+  if (!issueKey) {
+    throw new Error('Missing Jira issue context');
+  }
+  return issueKey.toUpperCase();
+}
+
+/**
+ * Extracts the trusted Jira project key strictly from Forge request context.
+ */
+export function resolveContextProjectKey(
+  context: unknown,
+  fallbackIssueKey?: string
+): string {
+  const ext = (context as PanelRequestContext | undefined)?.extension;
+  const projectKey =
+    ext?.project?.key?.trim() ||
+    ext?.issue?.key?.trim().split('-')[0] ||
+    fallbackIssueKey?.trim().split('-')[0];
+  if (!projectKey) {
+    throw new Error('Missing Jira project context');
+  }
+  return projectKey.toUpperCase();
+}
+
 function buildPanelResponse(
   state: IssueSpecState,
   settings: ProjectSettings
@@ -39,56 +78,46 @@ function buildPanelResponse(
 }
 
 resolver.define('getIssueState', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
-  };
-  if (!issueKey) {
-    throw new Error('issueKey is required');
-  }
-
-  const resolvedProject = (projectKey ?? issueKey.split('-')[0]).toUpperCase();
+  const issueKey = resolveContextIssueKey(req.context);
+  const resolvedProject = resolveContextProjectKey(req.context, issueKey);
   const existing = await getIssueState(issueKey);
   if (existing) {
     const [settings, enriched] = await Promise.all([
       getProjectSettings(resolvedProject),
-      enrichStaleVersions(existing, { fetchStatus: true, computeDiffs: true }),
+      enrichStaleVersions(existing, {
+        fetchStatus: true,
+        computeDiffs: true,
+        useUserContext: true,
+      }),
     ]);
     return buildPanelResponse(enriched, settings);
   }
 
   const result = await scanIssue(issueKey, resolvedProject, {
     force: true,
-    useUserContext: false,
+    useUserContext: true,
   });
   return buildPanelResponse(result.state, result.settings);
 });
 
 resolver.define('rescanIssue', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
-  };
-  if (!issueKey) {
-    throw new Error('issueKey is required');
-  }
+  const issueKey = resolveContextIssueKey(req.context);
+  const projectKey = resolveContextProjectKey(req.context, issueKey);
 
   const result = await scanIssue(issueKey, projectKey, {
     force: true,
-    useUserContext: false,
+    useUserContext: true,
     preserveRovo: false,
   });
   return buildPanelResponse(result.state, result.settings);
 });
 
 resolver.define('removeDoc', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey, pageId } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
-    pageId?: string;
-  };
-  if (!issueKey || !pageId) {
-    throw new Error('issueKey and pageId are required');
+  const issueKey = resolveContextIssueKey(req.context);
+  const projectKey = resolveContextProjectKey(req.context, issueKey);
+  const { pageId } = (req.payload ?? {}) as { pageId?: string };
+  if (!pageId) {
+    throw new Error('pageId is required');
   }
 
   const state = await removeIssueDoc(issueKey, projectKey, pageId);
@@ -97,18 +126,13 @@ resolver.define('removeDoc', async (req): Promise<PanelStateResponse> => {
 });
 
 resolver.define('searchDocs', async (req): Promise<SearchDocsResponse> => {
-  const { projectKey, query } = (req.payload ?? {}) as {
-    projectKey?: string;
-    query?: string;
-  };
-  if (!projectKey) {
-    throw new Error('projectKey is required');
-  }
+  const projectKey = resolveContextProjectKey(req.context);
+  const { query } = (req.payload ?? {}) as { query?: string };
 
   const settings = await getProjectSettings(projectKey);
   const candidates = await searchCandidatePages(settings, {
     query: query?.trim() || undefined,
-    useUserContext: false,
+    useUserContext: true,
     limit: 15,
   });
 
@@ -126,13 +150,11 @@ resolver.define('searchDocs', async (req): Promise<SearchDocsResponse> => {
 });
 
 resolver.define('pinDoc', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey, pageId } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
-    pageId?: string;
-  };
-  if (!issueKey || !pageId) {
-    throw new Error('issueKey and pageId are required');
+  const issueKey = resolveContextIssueKey(req.context);
+  const projectKey = resolveContextProjectKey(req.context, issueKey);
+  const { pageId } = (req.payload ?? {}) as { pageId?: string };
+  if (!pageId) {
+    throw new Error('pageId is required');
   }
 
   const state = await pinIssueDoc(issueKey, projectKey, pageId);
@@ -141,9 +163,9 @@ resolver.define('pinDoc', async (req): Promise<PanelStateResponse> => {
 });
 
 resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
+  const issueKey = resolveContextIssueKey(req.context);
+  const projectKey = resolveContextProjectKey(req.context, issueKey);
   const {
-    issueKey,
-    projectKey,
     pageId,
     ruleType,
     ruleText,
@@ -152,8 +174,6 @@ resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
     expiresInDays,
     createFollowUpTicket,
   } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
     pageId?: string;
     ruleType?: 'MUST' | 'MUST_NOT';
     ruleText?: string;
@@ -162,11 +182,11 @@ resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
     expiresInDays?: number;
     createFollowUpTicket?: boolean;
   };
-  if (!issueKey || !pageId || !ruleType || !ruleText || typeof enabled !== 'boolean') {
-    throw new Error('issueKey, pageId, ruleType, ruleText, and enabled are required');
+  if (!pageId || !ruleType || !ruleText || typeof enabled !== 'boolean') {
+    throw new Error('pageId, ruleType, ruleText, and enabled are required');
   }
 
-  const accountId = (req.context as { accountId?: string } | undefined)?.accountId;
+  const accountId = (req.context as PanelRequestContext | undefined)?.accountId;
   const displayName =
     !enabled && accountId ? await getJiraUserDisplayName(accountId) : undefined;
 
@@ -190,13 +210,8 @@ resolver.define('toggleRule', async (req): Promise<PanelStateResponse> => {
 });
 
 resolver.define('dismissOutdatedDocs', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
-  };
-  if (!issueKey) {
-    throw new Error('issueKey is required');
-  }
+  const issueKey = resolveContextIssueKey(req.context);
+  const projectKey = resolveContextProjectKey(req.context, issueKey);
 
   const state = await dismissOutdatedDocs(issueKey, projectKey);
   const settings = await getProjectSettings(state.projectKey);
@@ -204,14 +219,14 @@ resolver.define('dismissOutdatedDocs', async (req): Promise<PanelStateResponse> 
 });
 
 resolver.define('addCustomRule', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey, ruleType, text } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
+  const issueKey = resolveContextIssueKey(req.context);
+  const projectKey = resolveContextProjectKey(req.context, issueKey);
+  const { ruleType, text } = (req.payload ?? {}) as {
     ruleType?: 'MUST' | 'MUST_NOT';
     text?: string;
   };
-  if (!issueKey || !ruleType || !text) {
-    throw new Error('issueKey, ruleType, and text are required');
+  if (!ruleType || !text) {
+    throw new Error('ruleType and text are required');
   }
 
   const state = await addCustomIssueRule(issueKey, projectKey, ruleType, text);
@@ -220,14 +235,14 @@ resolver.define('addCustomRule', async (req): Promise<PanelStateResponse> => {
 });
 
 resolver.define('toggleCustomRule', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey, ruleId, enabled } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
+  const issueKey = resolveContextIssueKey(req.context);
+  const projectKey = resolveContextProjectKey(req.context, issueKey);
+  const { ruleId, enabled } = (req.payload ?? {}) as {
     ruleId?: string;
     enabled?: boolean;
   };
-  if (!issueKey || !ruleId || typeof enabled !== 'boolean') {
-    throw new Error('issueKey, ruleId, and enabled are required');
+  if (!ruleId || typeof enabled !== 'boolean') {
+    throw new Error('ruleId and enabled are required');
   }
 
   const state = await toggleCustomIssueRule(issueKey, projectKey, ruleId, enabled);
@@ -236,13 +251,11 @@ resolver.define('toggleCustomRule', async (req): Promise<PanelStateResponse> => 
 });
 
 resolver.define('deleteCustomRule', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey, ruleId } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
-    ruleId?: string;
-  };
-  if (!issueKey || !ruleId) {
-    throw new Error('issueKey and ruleId are required');
+  const issueKey = resolveContextIssueKey(req.context);
+  const projectKey = resolveContextProjectKey(req.context, issueKey);
+  const { ruleId } = (req.payload ?? {}) as { ruleId?: string };
+  if (!ruleId) {
+    throw new Error('ruleId is required');
   }
 
   const state = await deleteCustomIssueRule(issueKey, projectKey, ruleId);
@@ -251,13 +264,11 @@ resolver.define('deleteCustomRule', async (req): Promise<PanelStateResponse> => 
 });
 
 resolver.define('resolveConflict', async (req): Promise<PanelStateResponse> => {
-  const { issueKey, projectKey, conflictId } = (req.payload ?? {}) as {
-    issueKey?: string;
-    projectKey?: string;
-    conflictId?: string;
-  };
-  if (!issueKey || !conflictId) {
-    throw new Error('issueKey and conflictId are required');
+  const issueKey = resolveContextIssueKey(req.context);
+  const projectKey = resolveContextProjectKey(req.context, issueKey);
+  const { conflictId } = (req.payload ?? {}) as { conflictId?: string };
+  if (!conflictId) {
+    throw new Error('conflictId is required');
   }
 
   const state = await resolveIssueConflict(issueKey, projectKey, conflictId);
@@ -268,13 +279,11 @@ resolver.define('resolveConflict', async (req): Promise<PanelStateResponse> => {
 resolver.define(
   'createDriftRemediation',
   async (req): Promise<CreateRemediationResponse> => {
-    const { issueKey, projectKey, pageId } = (req.payload ?? {}) as {
-      issueKey?: string;
-      projectKey?: string;
-      pageId?: string;
-    };
-    if (!issueKey || !pageId) {
-      throw new Error('issueKey and pageId are required');
+    const issueKey = resolveContextIssueKey(req.context);
+    const projectKey = resolveContextProjectKey(req.context, issueKey);
+    const { pageId } = (req.payload ?? {}) as { pageId?: string };
+    if (!pageId) {
+      throw new Error('pageId is required');
     }
     return createRemediationForDrift(issueKey, projectKey, pageId);
   }

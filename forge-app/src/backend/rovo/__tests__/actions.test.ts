@@ -222,4 +222,16 @@ describe('rovo:mcp response builders', () => {
     ]);
     expect(guardrails.instruction).toContain('SHIPPED SPEC DRIFT DETECTED');
   });
+
+  it('computes token telemetry from actual sourceChars and exposes truncatedRuleCount', () => {
+    const state = makeState();
+    state.conflicts = [];
+    state.docs[0].sourceChars = 8000;
+    state.docs[0].truncatedRuleCount = 4;
+
+    const guardrails = buildMcpGuardrailsResponse(state);
+    expect(guardrails.activeSpecs[0].truncatedRuleCount).toBe(4);
+    expect(guardrails.telemetry?.estimatedFullDocsTokens).toBe(2000);
+    expect(guardrails.telemetry?.compressionRatioPercent).toBeGreaterThan(50);
+  });
 });

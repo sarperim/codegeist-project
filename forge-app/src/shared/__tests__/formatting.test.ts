@@ -249,6 +249,14 @@ describe('formatAgentContextMarkdown', () => {
     expect(md).toContain('Follow-up: PROJ-77');
     expect(md).toContain('[EXPIRED WAIVER]');
   });
+
+  it('notes when rules were truncated and points coding agents to the full Confluence page', () => {
+    const state = buildBaseState();
+    state.docs[0].truncatedRuleCount = 3;
+
+    const md = formatAgentContextMarkdown(state);
+    expect(md).toContain('+3 more rule(s) truncated — read full Confluence page `12345678`');
+  });
 });
 
 describe('markdownToAdf', () => {

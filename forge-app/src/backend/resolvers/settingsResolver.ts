@@ -19,15 +19,22 @@ import { applyDemoTicketPreset, scanIssue } from '../services/specOrchestrator';
 
 const resolver = new Resolver();
 
-resolver.define('getProjectSettings', async (req): Promise<SettingsPageDataResponse> => {
-  const { projectKey } = (req.payload ?? {}) as { projectKey?: string };
-  if (!projectKey) {
+function resolveSettingsProjectKey(context: unknown, payloadProjectKey?: string): string {
+  const ext = (context as { extension?: { project?: { key?: string } } } | undefined)?.extension;
+  const key = ext?.project?.key?.trim() || payloadProjectKey?.trim();
+  if (!key) {
     throw new Error('projectKey is required');
   }
+  return key.toUpperCase();
+}
+
+resolver.define('getProjectSettings', async (req): Promise<SettingsPageDataResponse> => {
+  const { projectKey: payloadKey } = (req.payload ?? {}) as { projectKey?: string };
+  const projectKey = resolveSettingsProjectKey(req.context, payloadKey);
 
   const [settings, spaces, textFields] = await Promise.all([
     getProjectSettings(projectKey),
-    listSpaces(false).catch(() => []),
+    listSpaces(true).catch(() => []),
     listTextFields().catch(() => []),
   ]);
 
@@ -35,22 +42,21 @@ resolver.define('getProjectSettings', async (req): Promise<SettingsPageDataRespo
 });
 
 resolver.define('saveProjectSettings', async (req): Promise<ProjectSettings> => {
-  const { projectKey, settings } = (req.payload ?? {}) as {
+  const { projectKey: payloadKey, settings } = (req.payload ?? {}) as {
     projectKey?: string;
     settings?: Partial<ProjectSettings>;
   };
-  if (!projectKey || !settings) {
-    throw new Error('projectKey and settings are required');
+  const projectKey = resolveSettingsProjectKey(req.context, payloadKey);
+  if (!settings) {
+    throw new Error('settings are required');
   }
 
   return saveProjectSettings(projectKey, settings);
 });
 
 resolver.define('createAgentContextField', async (req): Promise<CreateFieldResponse> => {
-  const { projectKey } = (req.payload ?? {}) as { projectKey?: string };
-  if (!projectKey) {
-    throw new Error('projectKey is required');
-  }
+  const { projectKey: payloadKey } = (req.payload ?? {}) as { projectKey?: string };
+  const projectKey = resolveSettingsProjectKey(req.context, payloadKey);
 
   const created = await createAgentContextField();
   const updatedSettings = await saveProjectSettings(projectKey, {
@@ -65,12 +71,13 @@ resolver.define('createAgentContextField', async (req): Promise<CreateFieldRespo
 });
 
 resolver.define('seedDemoDocs', async (req): Promise<SeedDemoDocsResponse> => {
-  const { projectKey, spaceKey } = (req.payload ?? {}) as {
+  const { projectKey: payloadKey, spaceKey } = (req.payload ?? {}) as {
     projectKey?: string;
     spaceKey?: string;
   };
-  if (!projectKey || !spaceKey) {
-    throw new Error('projectKey and spaceKey are required');
+  const projectKey = resolveSettingsProjectKey(req.context, payloadKey);
+  if (!spaceKey) {
+    throw new Error('spaceKey is required');
   }
 
   const trimmedSpace = spaceKey.trim();
@@ -92,12 +99,8 @@ resolver.define('seedDemoDocs', async (req): Promise<SeedDemoDocsResponse> => {
 });
 
 resolver.define('seedDemoTickets', async (req): Promise<SeedDemoTicketsResponse> => {
-  const { projectKey } = (req.payload ?? {}) as { projectKey?: string };
-  if (!projectKey) {
-    throw new Error('projectKey is required');
-  }
-
-  const normalizedProjectKey = projectKey.trim().toUpperCase();
+  const { projectKey: payloadKey } = (req.payload ?? {}) as { projectKey?: string };
+  const normalizedProjectKey = resolveSettingsProjectKey(req.context, payloadKey);
   const { created, skipped } = await seedDemoJiraTickets(normalizedProjectKey);
   const presetBySummary = new Map(
     DEMO_SEED_TICKETS.map((t) => [t.summary.trim().toLowerCase(), t.demoPreset])

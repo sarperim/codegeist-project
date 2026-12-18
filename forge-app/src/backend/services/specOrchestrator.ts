@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { SPECGUARD_ISSUE_PROPERTY_KEY } from '../../shared/constants';
+import {
+  MAX_CHECKS_PER_DOC,
+  MAX_RULE_LENGTH,
+  MAX_RULES_PER_DOC,
+  SPECGUARD_ISSUE_PROPERTY_KEY,
+} from '../../shared/constants';
 import {
   addDaysIsoDate,
   buildSpecGuardEntityProperty,
@@ -124,7 +129,8 @@ export async function scanIssue(
     existing?.conflicts,
     existing?.disabledRules,
     existing?.resolvedConflictIds,
-    `${issue.summary}\n${issue.descriptionText}`
+    `${issue.summary}\n${issue.descriptionText}`,
+    settings.conflictTerms
   );
 
   let nextState: IssueSpecState = {
@@ -185,7 +191,8 @@ export async function removeIssueDoc(
     existing?.conflicts,
     pruned.disabledRules,
     existing?.resolvedConflictIds,
-    existing?.issueSummary
+    existing?.issueSummary,
+    settings.conflictTerms
   );
 
   let nextState: IssueSpecState = {
@@ -245,7 +252,8 @@ export async function pinIssueDoc(
     existing?.conflicts,
     existing?.disabledRules,
     existing?.resolvedConflictIds,
-    existing?.issueSummary
+    existing?.issueSummary,
+    settings.conflictTerms
   );
 
   let nextState: IssueSpecState = {
@@ -274,73 +282,166 @@ export async function pinIssueDoc(
   return saveIssueState(issueKey, nextState);
 }
 
+function sanitizeRuleList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw
+    .slice(0, MAX_RULES_PER_DOC)
+    .map((item) => {
+      const cleaned = String(item ?? '').replace(/\s+/g, ' ').trim();
+      if (cleaned.length <= MAX_RULE_LENGTH) {
+        return cleaned;
+      }
+      return `${cleaned.slice(0, MAX_RULE_LENGTH - 3)}...`;
+    })
+    .filter(Boolean);
+}
+
+const MAX_ROVO_DOCS = 15;
+const MAX_ROVO_PAGE_FETCHES = 10;
+const MAX_ROVO_CONFLICTS = 10;
+
 export async function applyRovoAudit(
   issueKey: string,
   rovoDocs: Array<Partial<MatchedDocResult> & { pageId?: string }>,
-  rovoConflicts: Array<Partial<ConflictAlert>>
+  rovoConflicts: Array<Partial<ConflictAlert>>,
+  options?: { useUserContext?: boolean }
 ): Promise<IssueSpecState> {
-  const issue = await getIssue(issueKey, false);
+  const useUserContext = options?.useUserContext ?? false;
+  const issue = await getIssue(issueKey, useUserContext);
   const projectKey = issue.projectKey.toUpperCase();
   const settings = await getProjectSettings(projectKey);
   const existing = await getIssueState(issueKey);
   const existingById = new Map((existing?.docs ?? []).map((d) => [d.pageId, d]));
+  const removedSet = new Set(existing?.removedPageIds ?? []);
 
-  const normalizedIncoming: MatchedDocResult[] = rovoDocs
-    .filter((d): d is Partial<MatchedDocResult> & { pageId: string } => Boolean(d?.pageId))
-    .map((d) => {
-      const prev = existingById.get(String(d.pageId));
-      const mustRules = Array.isArray(d.mustRules) ? d.mustRules : prev?.mustRules ?? [];
-      const mustNotRules = Array.isArray(d.mustNotRules)
-        ? d.mustNotRules
-        : prev?.mustNotRules ?? [];
-      const verificationChecks =
-        Array.isArray(d.verificationChecks) && d.verificationChecks.length > 0
-          ? d.verificationChecks
-          : [
-              ...mustRules.map((r) => `MUST: ${r}`),
-              ...mustNotRules.map((r) => `MUST NOT: ${r}`),
-            ];
+  // Deduplicate and cap incoming Rovo docs, strictly skipping removedPageIds
+  const candidateEntries: Array<Partial<MatchedDocResult> & { pageId: string }> = [];
+  const seenIncomingIds = new Set<string>();
+  for (const doc of Array.isArray(rovoDocs) ? rovoDocs : []) {
+    const pid = String(doc?.pageId ?? '').trim();
+    if (!pid || seenIncomingIds.has(pid) || removedSet.has(pid)) {
+      continue;
+    }
+    seenIncomingIds.add(pid);
+    candidateEntries.push({ ...doc, pageId: pid });
+    if (candidateEntries.length >= MAX_ROVO_DOCS) {
+      break;
+    }
+  }
 
-      return {
-        pageId: String(d.pageId),
-        title: d.title ?? prev?.title ?? 'Untitled Spec',
-        spaceKey: d.spaceKey ?? prev?.spaceKey ?? '',
-        url: d.url ?? prev?.url ?? '',
-        docType: d.docType ?? prev?.docType ?? 'ADR',
-        lifecycleStatus: d.lifecycleStatus ?? prev?.lifecycleStatus ?? 'ACTIVE',
-        supersededByRef: d.supersededByRef ?? prev?.supersededByRef,
-        confidence: typeof d.confidence === 'number' ? d.confidence : prev?.confidence ?? 85,
-        source: 'ROVO_AUDIT',
-        rationale: d.rationale ?? prev?.rationale ?? 'Audited by Rovo SpecGuard Architect.',
-        mustRules,
-        mustNotRules,
-        verificationChecks,
-        pageVersion: d.pageVersion ?? prev?.pageVersion,
-      };
+  // Server-side verify any pageId not already trusted in existingById
+  const unknownIds = candidateEntries
+    .map((d) => d.pageId)
+    .filter((pid) => !existingById.has(pid))
+    .slice(0, MAX_ROVO_PAGE_FETCHES);
+
+  const verifiedPages = new Map<string, Awaited<ReturnType<typeof getPageById>>>();
+  if (unknownIds.length > 0) {
+    await Promise.allSettled(
+      unknownIds.map(async (pid) => {
+        try {
+          const page = await getPageById(pid, useUserContext);
+          if (page) {
+            verifiedPages.set(pid, page);
+          }
+        } catch (err) {
+          console.warn(`Rovo audit page verification failed for ${pid}:`, err);
+        }
+      })
+    );
+  }
+
+  const normalizedIncoming: MatchedDocResult[] = [];
+  for (const d of candidateEntries) {
+    const prev = existingById.get(d.pageId);
+    const verified = verifiedPages.get(d.pageId);
+    // Drop hallucinated or inaccessible page IDs rather than trusting LLM-supplied URLs/titles
+    if (!prev && !verified) {
+      continue;
+    }
+
+    const verifiedEval = verified ? evaluateSingleCandidate(verified, 'ROVO_AUDIT') : undefined;
+    const mustRules = Array.isArray(d.mustRules)
+      ? sanitizeRuleList(d.mustRules)
+      : prev?.mustRules ?? verifiedEval?.mustRules ?? [];
+    const mustNotRules = Array.isArray(d.mustNotRules)
+      ? sanitizeRuleList(d.mustNotRules)
+      : prev?.mustNotRules ?? verifiedEval?.mustNotRules ?? [];
+    const verificationChecks =
+      Array.isArray(d.verificationChecks) && d.verificationChecks.length > 0
+        ? d.verificationChecks
+            .slice(0, MAX_CHECKS_PER_DOC)
+            .map((c) => String(c ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_RULE_LENGTH))
+            .filter(Boolean)
+        : [
+            ...mustRules.map((r) => `MUST: ${r}`),
+            ...mustNotRules.map((r) => `MUST NOT: ${r}`),
+          ].slice(0, MAX_CHECKS_PER_DOC);
+
+    // Always rebuild title, spaceKey, url, pageVersion, sourceChars from server-verified data
+    normalizedIncoming.push({
+      pageId: d.pageId,
+      title: verified?.title ?? prev!.title,
+      spaceKey: verified?.spaceKey ?? prev!.spaceKey,
+      url: verified?.url ?? prev!.url,
+      docType: d.docType ?? prev?.docType ?? verifiedEval?.docType ?? 'ADR',
+      lifecycleStatus:
+        d.lifecycleStatus ?? prev?.lifecycleStatus ?? verifiedEval?.lifecycleStatus ?? 'ACTIVE',
+      supersededByRef: d.supersededByRef ?? prev?.supersededByRef ?? verifiedEval?.supersededByRef,
+      confidence: typeof d.confidence === 'number' ? d.confidence : prev?.confidence ?? 85,
+      source: 'ROVO_AUDIT',
+      rationale:
+        typeof d.rationale === 'string' && d.rationale.trim()
+          ? d.rationale.replace(/\s+/g, ' ').trim().slice(0, MAX_RULE_LENGTH)
+          : prev?.rationale ?? 'Audited by Rovo SpecGuard Architect.',
+      mustRules,
+      mustNotRules,
+      verificationChecks,
+      pageVersion: verified?.pageVersion ?? prev?.pageVersion,
+      sourceChars:
+        verified && verified.plainText.length > 0
+          ? verified.plainText.length
+          : prev?.sourceChars,
     });
+  }
 
   const mergedDocs = mergeIssueDocs(normalizedIncoming, existing, {
     preserveRovo: false,
   });
 
-  const normalizedRovoConflicts: ConflictAlert[] = rovoConflicts.map((c, idx) => {
-    const pageIds = Array.isArray(c.pageIds) ? c.pageIds.map(String) : [];
-    return {
-      id: c.id || `rovo:${idx}:${pageIds.join(':')}`,
-      severity: c.severity === 'HIGH' ? 'HIGH' : 'MEDIUM',
-      pageIds,
-      summary: c.summary ?? 'Potential specification conflict detected by Rovo.',
-      recommendation: c.recommendation ?? 'Review with architect before implementing.',
-      detectedBy: 'ROVO',
-    };
-  });
+  const normalizedRovoConflicts: ConflictAlert[] = (
+    Array.isArray(rovoConflicts) ? rovoConflicts : []
+  )
+    .slice(0, MAX_ROVO_CONFLICTS)
+    .map((c, idx) => {
+      const pageIds = Array.isArray(c.pageIds) ? c.pageIds.map(String) : [];
+      return {
+        id: c.id || `rovo:${idx}:${pageIds.join(':')}`,
+        severity: c.severity === 'HIGH' ? 'HIGH' : 'MEDIUM',
+        pageIds,
+        summary: String(c.summary ?? 'Potential specification conflict detected by Rovo.')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 300),
+        recommendation: String(c.recommendation ?? 'Review with architect before implementing.')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 300),
+        detectedBy: 'ROVO',
+      };
+    });
 
+  // Preserve human conflict resolutions (FR-05)
+  const resolvedConflictIds = existing?.resolvedConflictIds;
   const conflicts = detectConflicts(
     mergedDocs,
     normalizedRovoConflicts,
     existing?.disabledRules,
-    undefined,
-    `${issue.summary}\n${issue.descriptionText}`
+    resolvedConflictIds,
+    `${issue.summary}\n${issue.descriptionText}`,
+    settings.conflictTerms
   );
 
   let nextState: IssueSpecState = {
@@ -351,7 +452,7 @@ export async function applyRovoAudit(
     issueStatusCategory: issue.statusCategory ?? existing?.issueStatusCategory,
     docs: mergedDocs,
     conflicts,
-    resolvedConflictIds: undefined,
+    resolvedConflictIds,
     pinnedPageIds: existing?.pinnedPageIds ?? [],
     removedPageIds: existing?.removedPageIds ?? [],
     disabledRules: existing?.disabledRules,
@@ -371,12 +472,13 @@ export async function applyRovoAudit(
 
 export async function enrichStaleVersions(
   state: IssueSpecState,
-  options?: { fetchStatus?: boolean; computeDiffs?: boolean }
+  options?: { fetchStatus?: boolean; computeDiffs?: boolean; useUserContext?: boolean }
 ): Promise<IssueSpecState> {
   if (state.docs.length === 0 && !options?.fetchStatus) {
     return state;
   }
 
+  const useUserContext = options?.useUserContext ?? false;
   let nextStatusName = state.issueStatusName;
   let nextStatusCategory = state.issueStatusCategory;
   let changed = false;
@@ -384,10 +486,13 @@ export async function enrichStaleVersions(
   try {
     const [versions, metaMap] = await Promise.all([
       state.docs.length > 0
-        ? getLatestPageVersions(state.docs.map((d) => d.pageId))
+        ? getLatestPageVersions(
+            state.docs.map((d) => d.pageId),
+            useUserContext
+          )
         : Promise.resolve({} as Record<string, number>),
       options?.fetchStatus
-        ? getIssueMetadataByKeys([state.issueKey])
+        ? getIssueMetadataByKeys([state.issueKey], useUserContext)
         : Promise.resolve({} as Record<string, { statusName?: string; statusCategory?: IssueSpecState['issueStatusCategory'] }>),
     ]);
 
@@ -423,7 +528,7 @@ export async function enrichStaleVersions(
         ) {
           diffFetches += 1;
           try {
-            const page = await getPageById(doc.pageId, false);
+            const page = await getPageById(doc.pageId, useUserContext);
             if (page && latestVer) {
               const rules = extractRules(page.plainText, page.title);
               changed = true;
@@ -548,7 +653,8 @@ export async function toggleIssueRule(
     existing.conflicts,
     nextDisabled,
     existing.resolvedConflictIds,
-    existing.issueSummary
+    existing.issueSummary,
+    settings.conflictTerms
   );
 
   let nextState: IssueSpecState = {
@@ -567,13 +673,19 @@ export async function submitComplianceReport(
     agentName?: string;
     summary?: string;
     checks: ComplianceCheckResult[];
-  }
+  },
+  options?: { useUserContext?: boolean }
 ): Promise<IssueSpecState> {
+  const useUserContext = options?.useUserContext ?? false;
+  if (useUserContext) {
+    // Verify caller has permission to access the target Jira issue before mutating compliance state
+    await getIssue(issueKey, true);
+  }
   let existing = await getIssueState(issueKey);
   if (!existing) {
     const scanned = await scanIssue(issueKey, undefined, {
       force: true,
-      useUserContext: false,
+      useUserContext,
     });
     existing = scanned.state;
   }
@@ -637,7 +749,8 @@ export async function resolveIssueConflict(
     existing.conflicts,
     existing.disabledRules,
     resolvedConflictIds,
-    existing.issueSummary
+    existing.issueSummary,
+    settings.conflictTerms
   );
 
   let nextState: IssueSpecState = {
@@ -684,7 +797,8 @@ export async function dismissOutdatedDocs(
     existing.conflicts,
     pruned.disabledRules,
     existing.resolvedConflictIds,
-    existing.issueSummary
+    existing.issueSummary,
+    settings.conflictTerms
   );
 
   let nextState: IssueSpecState = {
@@ -957,12 +1071,17 @@ export async function applyDemoTicketPreset(
 
 export async function migrateSupersededSpec(
   oldPageId: string,
-  projectKeyFilter?: string
+  projectKeyFilter?: string,
+  allowedProjects?: Set<string>
 ): Promise<MigrateSupersedeResponse> {
   const normalizedFilter = projectKeyFilter?.trim().toUpperCase();
   const states = await listAllIssueStates(100);
   const affectedStates = states.filter((s) => {
-    if (normalizedFilter && s.projectKey.toUpperCase() !== normalizedFilter) {
+    const proj = s.projectKey.toUpperCase();
+    if (allowedProjects && !allowedProjects.has(proj)) {
+      return false;
+    }
+    if (normalizedFilter && proj !== normalizedFilter) {
       return false;
     }
     return s.docs.some((d) => d.pageId === oldPageId);
@@ -1032,15 +1151,16 @@ export async function migrateSupersededSpec(
       state.ruleWaivers,
       new Set([oldPageId])
     );
+    const settings = await getProjectSettings(state.projectKey);
     const conflicts = detectConflicts(
       docs,
       state.conflicts,
       pruned.disabledRules,
       state.resolvedConflictIds,
-      state.issueSummary
+      state.issueSummary,
+      settings.conflictTerms
     );
 
-    const settings = await getProjectSettings(state.projectKey);
     let nextState: IssueSpecState = {
       ...state,
       docs,

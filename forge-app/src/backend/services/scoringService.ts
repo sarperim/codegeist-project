@@ -131,39 +131,85 @@ function cleanRuleLine(line: string): string {
   return `${cleaned.slice(0, MAX_RULE_LENGTH - 3)}...`;
 }
 
+function runRulePass(
+  lines: string[],
+  negativeMatcher: (line: string) => boolean,
+  positiveMatcher: (line: string) => boolean
+): { mustRules: string[]; mustNotRules: string[]; truncatedRuleCount: number } {
+  const mustRules: string[] = [];
+  const mustNotRules: string[] = [];
+  const seen = new Set<string>();
+  let truncatedRuleCount = 0;
+
+  for (const line of lines) {
+    if (negativeMatcher(line)) {
+      const cleaned = cleanRuleLine(line);
+      const key = `NOT:${cleaned.toLowerCase()}`;
+      if (cleaned && !seen.has(key)) {
+        seen.add(key);
+        if (mustNotRules.length < MAX_RULES_PER_DOC) {
+          mustNotRules.push(cleaned);
+        } else {
+          truncatedRuleCount += 1;
+        }
+      }
+    } else if (positiveMatcher(line)) {
+      const cleaned = cleanRuleLine(line);
+      const key = `MUST:${cleaned.toLowerCase()}`;
+      if (cleaned && !seen.has(key)) {
+        seen.add(key);
+        if (mustRules.length < MAX_RULES_PER_DOC) {
+          mustRules.push(cleaned);
+        } else {
+          truncatedRuleCount += 1;
+        }
+      }
+    }
+  }
+
+  return { mustRules, mustNotRules, truncatedRuleCount };
+}
+
 export function extractRules(
   plainText: string,
   title: string
-): { mustRules: string[]; mustNotRules: string[]; verificationChecks: string[] } {
+): {
+  mustRules: string[];
+  mustNotRules: string[];
+  verificationChecks: string[];
+  truncatedRuleCount: number;
+} {
   const lines = plainText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length >= 12);
 
-  const mustRules: string[] = [];
-  const mustNotRules: string[] = [];
-  const seen = new Set<string>();
+  // Prefer explicit uppercase RFC-2119 keywords or colon-prefixed rule lines
+  // so lowercase prose ("we always try to...") does not pollute rule extraction.
+  const strictNegativeRegex = /\b(MUST NOT|SHALL NOT|DO NOT|NEVER|FORBIDDEN|PROHIBITED)\b/;
+  const strictPositiveRegex = /\b(MUST|SHALL|REQUIRED|ALWAYS)\b/;
+  const prefixNegativeRegex =
+    /^[-*•\d.)\s]*\*?\*?(?:MUST NOT|SHALL NOT|DO NOT|NEVER|FORBIDDEN|PROHIBITED)\*?\*?:/i;
+  const prefixPositiveRegex = /^[-*•\d.)\s]*\*?\*?(?:MUST|SHALL|REQUIRED|ALWAYS)\*?\*?:/i;
 
-  const negativeRegex = /\b(MUST NOT|SHALL NOT|DO NOT|NEVER|FORBIDDEN|PROHIBITED)\b/i;
-  const positiveRegex = /\b(MUST|SHALL|REQUIRED|ALWAYS)\b/i;
+  let extracted = runRulePass(
+    lines,
+    (line) => strictNegativeRegex.test(line) || prefixNegativeRegex.test(line),
+    (line) => strictPositiveRegex.test(line) || prefixPositiveRegex.test(line)
+  );
 
-  for (const line of lines) {
-    if (negativeRegex.test(line)) {
-      const cleaned = cleanRuleLine(line);
-      const key = `NOT:${cleaned.toLowerCase()}`;
-      if (cleaned && !seen.has(key) && mustNotRules.length < MAX_RULES_PER_DOC) {
-        seen.add(key);
-        mustNotRules.push(cleaned);
-      }
-    } else if (positiveRegex.test(line)) {
-      const cleaned = cleanRuleLine(line);
-      const key = `MUST:${cleaned.toLowerCase()}`;
-      if (cleaned && !seen.has(key) && mustRules.length < MAX_RULES_PER_DOC) {
-        seen.add(key);
-        mustRules.push(cleaned);
-      }
-    }
+  // Fallback to case-insensitive extraction only when no explicit RFC-2119 keywords exist
+  if (extracted.mustRules.length === 0 && extracted.mustNotRules.length === 0) {
+    const looseNegativeRegex = /\b(MUST NOT|SHALL NOT|DO NOT|NEVER|FORBIDDEN|PROHIBITED)\b/i;
+    const loosePositiveRegex = /\b(MUST|SHALL|REQUIRED|ALWAYS)\b/i;
+    extracted = runRulePass(
+      lines,
+      (line) => looseNegativeRegex.test(line),
+      (line) => loosePositiveRegex.test(line)
+    );
   }
+
+  const { mustRules, mustNotRules, truncatedRuleCount } = extracted;
 
   // Fallback for prose-heavy ADRs without explicit MUST keywords
   if (mustRules.length === 0 && mustNotRules.length === 0 && lines.length > 0) {
@@ -187,7 +233,7 @@ export function extractRules(
     }
   }
 
-  return { mustRules, mustNotRules, verificationChecks };
+  return { mustRules, mustNotRules, verificationChecks, truncatedRuleCount };
 }
 
 function buildTermFrequency(tokens: string[]): Map<string, number> {
@@ -210,7 +256,7 @@ export function evaluateSingleCandidate(
     candidate.labels,
     candidate.plainText
   );
-  const { mustRules, mustNotRules, verificationChecks } = extractRules(
+  const { mustRules, mustNotRules, verificationChecks, truncatedRuleCount } = extractRules(
     candidate.plainText,
     candidate.title
   );
@@ -234,6 +280,8 @@ export function evaluateSingleCandidate(
     mustNotRules,
     verificationChecks,
     pageVersion: candidate.pageVersion,
+    truncatedRuleCount: truncatedRuleCount > 0 ? truncatedRuleCount : undefined,
+    sourceChars: candidate.plainText.length > 0 ? candidate.plainText.length : undefined,
   };
 }
 

@@ -41,6 +41,25 @@ describe('mergeService', () => {
 
     expect(computeSourceHash(issue1)).toBe(computeSourceHash(issue2));
     expect(computeSourceHash(issue1)).not.toBe(computeSourceHash(issue3));
+
+    const issueWithComponentsA: JiraIssueData = {
+      ...issue1,
+      components: ['Billing', 'Webhooks'],
+    };
+    const issueWithComponentsB: JiraIssueData = {
+      ...issue1,
+      components: ['webhooks', 'billing'],
+    };
+    const issueWithDifferentComponent: JiraIssueData = {
+      ...issue1,
+      components: ['Auth'],
+    };
+    expect(computeSourceHash(issueWithComponentsA)).toBe(
+      computeSourceHash(issueWithComponentsB)
+    );
+    expect(computeSourceHash(issueWithComponentsA)).not.toBe(
+      computeSourceHash(issueWithDifferentComponent)
+    );
   });
 
   it('never re-adds removedPageIds and always retains pinnedPageIds', () => {
@@ -64,8 +83,14 @@ describe('mergeService', () => {
     expect(merged.find((d) => d.pageId === '200')?.source).toBe('MANUAL_PIN');
   });
 
-  it('keeps serialized IssueSpecState well below Forge KVS 240 KB limit (NFR-07)', () => {
-    const docs = Array.from({ length: 10 }, (_, idx) => makeDoc(String(idx + 1)));
+  it('keeps serialized IssueSpecState well below 50 KB even with 10 docs x 30 rules (NFR-07)', () => {
+    const docs = Array.from({ length: 10 }, (_, idx) => ({
+      ...makeDoc(String(idx + 1)),
+      mustRules: Array.from({ length: 15 }, (__, r) => `Enforce rule ${r + 1} for service ${idx + 1}.`),
+      mustNotRules: Array.from({ length: 15 }, (__, r) => `Avoid anti-pattern ${r + 1} in module ${idx + 1}.`),
+      verificationChecks: Array.from({ length: 30 }, (__, r) => `Check item ${r + 1}`),
+      sourceChars: 4200,
+    }));
     const state: IssueSpecState = {
       issueKey: 'PROJ-12',
       projectKey: 'PROJ',

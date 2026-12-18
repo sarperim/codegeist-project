@@ -42,12 +42,22 @@ function extractSpaceFromUrl(url?: string): string | undefined {
 export function sanitizeDocForStorage(
   doc: Partial<MatchedDocResult> & { pageId: string }
 ): MatchedDocResult {
-  const mustRules = Array.isArray(doc.mustRules)
-    ? doc.mustRules.slice(0, MAX_RULES_PER_DOC).map((r) => truncateRule(String(r)))
-    : [];
-  const mustNotRules = Array.isArray(doc.mustNotRules)
-    ? doc.mustNotRules.slice(0, MAX_RULES_PER_DOC).map((r) => truncateRule(String(r)))
-    : [];
+  const rawMust = Array.isArray(doc.mustRules) ? doc.mustRules : [];
+  const rawMustNot = Array.isArray(doc.mustNotRules) ? doc.mustNotRules : [];
+  const mustRules = rawMust.slice(0, MAX_RULES_PER_DOC).map((r) => truncateRule(String(r)));
+  const mustNotRules = rawMustNot.slice(0, MAX_RULES_PER_DOC).map((r) => truncateRule(String(r)));
+  const extraTruncated =
+    Math.max(0, rawMust.length - MAX_RULES_PER_DOC) +
+    Math.max(0, rawMustNot.length - MAX_RULES_PER_DOC);
+  const existingTruncated =
+    typeof doc.truncatedRuleCount === 'number' && Number.isFinite(doc.truncatedRuleCount) && doc.truncatedRuleCount > 0
+      ? Math.floor(doc.truncatedRuleCount)
+      : 0;
+  const totalTruncated = existingTruncated + extraTruncated;
+  const sourceChars =
+    typeof doc.sourceChars === 'number' && Number.isFinite(doc.sourceChars) && doc.sourceChars > 0
+      ? Math.floor(doc.sourceChars)
+      : undefined;
 
   const verificationChecks =
     Array.isArray(doc.verificationChecks) && doc.verificationChecks.length > 0
@@ -104,6 +114,8 @@ export function sanitizeDocForStorage(
     pageVersion: doc.pageVersion,
     latestPageVersion,
     driftDiff,
+    truncatedRuleCount: totalTruncated > 0 ? totalTruncated : undefined,
+    sourceChars,
   };
 }
 
@@ -150,6 +162,16 @@ export async function saveProjectSettings(
     labels: (settings.labels ?? current.labels)
       .map((l) => l.trim().toLowerCase())
       .filter(Boolean),
+    conflictTerms:
+      settings.conflictTerms !== undefined
+        ? Array.from(
+            new Set(
+              settings.conflictTerms
+                .map((t) => t.trim().toLowerCase())
+                .filter((t) => t.length >= 2)
+            )
+          ).slice(0, 50)
+        : current.conflictTerms,
     minConfidence: Math.max(
       0,
       Math.min(100, Number(settings.minConfidence ?? current.minConfidence))

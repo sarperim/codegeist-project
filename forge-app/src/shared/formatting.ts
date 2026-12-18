@@ -53,6 +53,11 @@ function formatSpecEntry(
   if (effective.activeMust.length === 0 && effective.activeMustNot.length === 0 && doc.rationale) {
     lines.push(`   - **Context:** ${doc.rationale}`);
   }
+  if (doc.truncatedRuleCount && doc.truncatedRuleCount > 0) {
+    lines.push(
+      `   - *+${doc.truncatedRuleCount} more rule(s) truncated — read full Confluence page \`${doc.pageId}\`.*`
+    );
+  }
 
   return lines;
 }

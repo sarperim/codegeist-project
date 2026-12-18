@@ -80,8 +80,8 @@ export function formatDocTypeLabel(docType: DocType): string {
 }
 export const MAX_CANDIDATES = 25;
 
-export const MAX_RULES_PER_DOC = 5;
-export const MAX_CHECKS_PER_DOC = 10;
+export const MAX_RULES_PER_DOC = 15;
+export const MAX_CHECKS_PER_DOC = 30;
 export const MAX_RULE_LENGTH = 220;
 export const MAX_PLAIN_TEXT_CHARS = 20000;
 export const MAX_ROVO_EXCERPT_CHARS = 2000;

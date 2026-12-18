@@ -150,7 +150,23 @@ export function useHub(): HubState & HubActions {
     resyncAll: async () => {
       const res = await run(
         'all',
-        () => invokeHub<HubOverviewResponse>('resyncAllTickets', scoped()),
+        async () => {
+          let offset = 0;
+          let latest: HubOverviewResponse | null = null;
+          for (let round = 0; round < 10; round += 1) {
+            const page = await invokeHub<HubOverviewResponse>('resyncAllTickets', {
+              ...scoped(),
+              ...(offset > 0 ? { offset } : {}),
+            });
+            latest = page;
+            setData(page);
+            if (!page.resyncProgress || page.resyncProgress.remaining <= 0) {
+              break;
+            }
+            offset = page.resyncProgress.nextOffset;
+          }
+          return latest!;
+        },
         'Could not re-scan the tracked tickets.'
       );
       if (res) {
