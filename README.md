@@ -15,8 +15,8 @@
 
 | Name | Role | GitHub |
 |:---:|:---:|:---:|
-| Sarp Ercan | Co-Creator & Full-Stack Engineer | [@sarperim](https://github.com/sarperim) |
-| Mehmet Akif Elem | Co-Creator & Full-Stack Engineer | [@AidenLM](https://github.com/AidenLM) |
+| Sarp Ercan | Full-Stack Engineer | [@sarperim](https://github.com/sarperim) |
+| Mehmet Akif Elem | Full-Stack Engineer | [@AidenLM](https://github.com/AidenLM) |
 
 ---
 
