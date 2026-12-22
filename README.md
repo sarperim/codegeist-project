@@ -15,8 +15,8 @@
 
 | Name | Role | GitHub |
 |:---:|:---:|:---:|
-| Sarp Ercan | Backend, Rovo and MCP | [@sarperim](https://github.com/sarperim) |
-| Mehmet Akif Elem | UI/UX, Architect Hub and demo | [@AidenLM](https://github.com/AidenLM) |
+| Sarp Ercan | Co-Creator & Full-Stack Engineer | [@sarperim](https://github.com/sarperim) |
+| Mehmet Akif Elem | Co-Creator & Full-Stack Engineer | [@AidenLM](https://github.com/AidenLM) |
 
 ---
 
