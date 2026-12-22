@@ -16,7 +16,6 @@ It connects **Confluence** ADRs, RFCs, PRDs, BA specs, and Security Policies to 
 
 ```text
 ├── AGENTS.md                                     # Agentic SDLC guardrails, structure & specs summary
-├── CLAUDE.md                                     # Claude Code entrypoint referencing AGENTS.md
 ├── ARCHITECTURE.md                               # Technical architecture, Mermaid flows, data contracts
 ├── BUSINESS_ANALYSIS.md                          # Functional (FR-01–FR-12) & NFR (NFR-01–NFR-07) specs
 ├── PROJECT_OUTLINE.md                            # Codegeist 2026 scope, ownership & demo storyboard
